@@ -213,33 +213,13 @@ export function buildSessionQueue(
   mode: SessionMode,
   length: number,
   topicId?: string,
-  now = Date.now()
+  now = Date.now(),
+  bookExercises: GrammarExercise[] = []
 ): GrammarExercise[] {
   const targetLen = Math.max(1, length);
 
-  if (mode === "focus" && topicId) {
-    const topicExercises = pack.exercises.filter((ex) => ex.topicId === topicId);
-    const picked = shuffleArray(topicExercises)
-      .sort((a, b) => {
-        const aMistake = progress.exercises[a.id]?.needsReview ? 1 : 0;
-        const bMistake = progress.exercises[b.id]?.needsReview ? 1 : 0;
-        if (aMistake !== bMistake) return bMistake - aMistake;
-
-        const aTime = progress.exercises[a.id]?.lastAttemptAt ?? 0;
-        const bTime = progress.exercises[b.id]?.lastAttemptAt ?? 0;
-        return aTime - bTime;
-      })
-      .slice(0, targetLen);
-
-    // Ramp gently from recognition (cloze/error) to production (transform/input)
-    return picked.sort(
-      (a, b) => EXERCISE_DIFFICULTY_ORDER[a.type] - EXERCISE_DIFFICULTY_ORDER[b.type]
-    );
-  }
-
-  if (mode === "topic" && topicId) {
-    const topicExercises = pack.exercises.filter((ex) => ex.topicId === topicId);
-    const sorted = shuffleArray(topicExercises).sort((a, b) => {
+  const rankByPriority = (items: GrammarExercise[]): GrammarExercise[] =>
+    shuffleArray(items).sort((a, b) => {
       const aMistake = progress.exercises[a.id]?.needsReview ? 1 : 0;
       const bMistake = progress.exercises[b.id]?.needsReview ? 1 : 0;
       if (aMistake !== bMistake) return bMistake - aMistake;
@@ -248,11 +228,41 @@ export function buildSessionQueue(
       const bTime = progress.exercises[b.id]?.lastAttemptAt ?? 0;
       return aTime - bTime;
     });
+
+  if (mode === "books") {
+    const sorted = rankByPriority(bookExercises);
+    return spreadTopics(sorted.slice(0, targetLen));
+  }
+
+  if (mode === "focus" && topicId) {
+    const matchingBook = rankByPriority(
+      bookExercises.filter((ex) => ex.topicId === topicId)
+    );
+    const maxBookMix = Math.min(2, Math.max(1, Math.floor(targetLen / 3)));
+    const pickedBook = matchingBook.slice(0, maxBookMix);
+
+    const remainingSlots = Math.max(0, targetLen - pickedBook.length);
+    const topicExercises = rankByPriority(
+      pack.exercises.filter((ex) => ex.topicId === topicId)
+    ).slice(0, remainingSlots);
+
+    const combined = [...topicExercises, ...pickedBook];
+    // Ramp gently from recognition (cloze/error) to production (transform/input)
+    return combined.sort(
+      (a, b) => EXERCISE_DIFFICULTY_ORDER[a.type] - EXERCISE_DIFFICULTY_ORDER[b.type]
+    );
+  }
+
+  if (mode === "topic" && topicId) {
+    const topicExercises = pack.exercises.filter((ex) => ex.topicId === topicId);
+    const matchingBook = bookExercises.filter((ex) => ex.topicId === topicId);
+    const sorted = rankByPriority([...topicExercises, ...matchingBook]);
     return sorted.slice(0, targetLen);
   }
 
   if (mode === "mistakes") {
-    const mistakes = pack.exercises.filter(
+    const allPool = [...pack.exercises, ...bookExercises];
+    const mistakes = allPool.filter(
       (ex) => progress.exercises[ex.id]?.needsReview === true
     );
     const sorted = shuffleArray(mistakes).sort((a, b) => {
@@ -323,10 +333,16 @@ export function buildSessionQueue(
 
 export function getMistakeCount(
   pack: GrammarPack,
-  progress: GrammarProgress
+  progress: GrammarProgress,
+  extraExercises: GrammarExercise[] = []
 ): number {
   let count = 0;
   for (const ex of pack.exercises) {
+    if (progress.exercises[ex.id]?.needsReview) {
+      count++;
+    }
+  }
+  for (const ex of extraExercises) {
     if (progress.exercises[ex.id]?.needsReview) {
       count++;
     }

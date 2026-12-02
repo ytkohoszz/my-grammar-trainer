@@ -80,7 +80,10 @@ body.theme-light .mgt-view-container {
 .mgt-island-bar {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 2px;
   padding: 4px;
   border-radius: 999px;
   background: var(--mgt-glass-bg);
@@ -93,8 +96,14 @@ body.theme-light .mgt-view-container {
     inset 0 0.5px 0 var(--mgt-inset-top);
 }
 
+.mgt-island-bar::-webkit-scrollbar {
+  display: none;
+}
+
 button.mgt-island-btn {
   appearance: none;
+  white-space: nowrap;
+  flex-shrink: 0;
   border: none;
   height: auto;
   min-height: 32px;
@@ -348,6 +357,37 @@ button.mgt-inline-more {
   font-size: 12px;
   font-weight: 560;
   cursor: pointer;
+}
+
+/* --- Book Quote Source Attribution --- */
+.mgt-source-book {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: -8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.mgt-source-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mgt-source-icon svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.8;
+}
+
+.mgt-source-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* --- Exercise Prompt & Controls --- */
@@ -1270,8 +1310,13 @@ body.is-tablet button.mgt-meta-btn {
   }
 
   button.mgt-island-btn {
-    font-size: 12.5px;
-    padding: 6px 11px;
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+
+  button.mgt-icon-btn {
+    padding: 6px 8px;
+    min-width: 36px;
   }
 
   .mgt-card {

@@ -13,6 +13,7 @@ import {
   getActivePack
 } from "./packLoader";
 import { GrammarTrainerSettingTab } from "./settings";
+import { loadQuoteExercises } from "./vaultQuotes";
 import {
   DEFAULT_PLUGIN_DATA,
   GrammarDashboardSnapshot,
@@ -42,6 +43,7 @@ const MONTHS_RU = [
 export default class GrammarTrainerPlugin extends Plugin {
   data: PluginData = { ...DEFAULT_PLUGIN_DATA };
   private dailySyncQueue: Promise<void> = Promise.resolve();
+  private bookExercisesCache: GrammarExercise[] = [];
 
   async onload(): Promise<void> {
     await this.loadPluginData();
@@ -68,7 +70,10 @@ export default class GrammarTrainerPlugin extends Plugin {
     this.registerObsidianProtocolHandler("grammar-trainer", (params) => {
       const rawMode = params.mode;
       const mode: SessionMode =
-        rawMode === "mistakes" || rawMode === "topic" || rawMode === "smart"
+        rawMode === "mistakes" ||
+        rawMode === "topic" ||
+        rawMode === "smart" ||
+        rawMode === "books"
           ? rawMode
           : "focus";
       const topicId = params.topicId || undefined;
@@ -76,6 +81,29 @@ export default class GrammarTrainerPlugin extends Plugin {
     });
 
     this.syncDashboardSnapshot();
+
+    this.app.workspace.onLayoutReady(() => {
+      void this.loadBookExercises().then(() => {
+        this.syncDashboardSnapshot();
+      });
+    });
+  }
+
+  async loadBookExercises(): Promise<GrammarExercise[]> {
+    try {
+      this.bookExercisesCache = await loadQuoteExercises(
+        this.app,
+        this.data.settings.quotesFilePath
+      );
+    } catch (err) {
+      console.error("[my-grammar-trainer] Failed to parse book quotes:", err);
+      this.bookExercisesCache = [];
+    }
+    return this.bookExercisesCache;
+  }
+
+  getCachedBookExercises(): GrammarExercise[] {
+    return this.bookExercisesCache;
   }
 
   onunload(): void {
@@ -241,7 +269,7 @@ export default class GrammarTrainerPlugin extends Plugin {
     return {
       updatedAt: Date.now(),
       overallMastery: getOverallMastery(pack, this.data.progress),
-      mistakesCount: getMistakeCount(pack, this.data.progress),
+      mistakesCount: getMistakeCount(pack, this.data.progress, this.bookExercisesCache),
       todayAnswered: today?.answered ?? 0,
       todayCorrect: today?.correct ?? 0,
       totalTopics: pack.topics.length,

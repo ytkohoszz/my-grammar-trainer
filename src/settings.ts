@@ -1,6 +1,7 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type GrammarTrainerPlugin from "./main";
 import { getActivePack } from "./packLoader";
+import { clearQuotesCache } from "./vaultQuotes";
 
 export class GrammarTrainerSettingTab extends PluginSettingTab {
   private plugin: GrammarTrainerPlugin;
@@ -56,6 +57,34 @@ export class GrammarTrainerSettingTab extends PluginSettingTab {
               btn.setButtonText("Обновить");
             }
           })
+      );
+
+    const bookCount = this.plugin.getCachedBookExercises().length;
+    new Setting(containerEl)
+      .setName("Файл цитат из книг")
+      .setDesc(
+        bookCount > 0
+          ? `Найдено упражнений из цитат: ${bookCount}.`
+          : "Путь к заметке с английскими цитатами в хранилище."
+      )
+      .addText((text) =>
+        text
+          .setPlaceholder("Знания/Цитаты из книг.md")
+          .setValue(this.plugin.data.settings.quotesFilePath)
+          .onChange(async (value) => {
+            this.plugin.data.settings.quotesFilePath = value.trim();
+            clearQuotesCache();
+            await this.plugin.savePluginData();
+          })
+      )
+      .addButton((btn) =>
+        btn.setButtonText("Пересканировать").onClick(async () => {
+          clearQuotesCache();
+          const list = await this.plugin.loadBookExercises();
+          this.plugin.refreshOpenViews();
+          new Notice(`Найдено упражнений из книг: ${list.length}`);
+          this.display();
+        })
       );
 
     new Setting(containerEl)

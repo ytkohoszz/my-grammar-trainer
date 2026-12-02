@@ -39,7 +39,9 @@ export class GrammarTrainerView extends ItemView {
   }
 
   refresh(): void {
-    this.startSession(this.mode, this.selectedTopicId);
+    void this.plugin.loadBookExercises().then(() => {
+      this.startSession(this.mode, this.selectedTopicId);
+    });
   }
 
   getViewType(): string {
@@ -70,6 +72,7 @@ export class GrammarTrainerView extends ItemView {
       this.handleKeydown(e);
     });
 
+    await this.plugin.loadBookExercises();
     this.startSession("focus");
   }
 
@@ -88,7 +91,9 @@ export class GrammarTrainerView extends ItemView {
     this.showDailyDone = false;
 
     const { pack } = getActivePack(this.plugin.data);
+    const bookExercises = this.plugin.getCachedBookExercises();
     const todayKey = getLocalDateKey();
+    const goal = Math.max(1, this.plugin.data.settings.dailyGoal || 6);
 
     if (mode === "focus") {
       const saved = this.plugin.data.dailyFocus;
@@ -119,13 +124,25 @@ export class GrammarTrainerView extends ItemView {
       }
 
       this.selectedTopicId = targetTopicId;
-      const goal = Math.max(1, this.plugin.data.settings.dailyGoal || 6);
       this.queue = buildSessionQueue(
         pack,
         this.plugin.data.progress,
         "focus",
         goal,
-        targetTopicId
+        targetTopicId,
+        Date.now(),
+        bookExercises
+      );
+    } else if (mode === "books") {
+      this.selectedTopicId = undefined;
+      this.queue = buildSessionQueue(
+        pack,
+        this.plugin.data.progress,
+        "books",
+        goal,
+        undefined,
+        Date.now(),
+        bookExercises
       );
     } else {
       this.selectedTopicId = topicId;
@@ -134,7 +151,9 @@ export class GrammarTrainerView extends ItemView {
         this.plugin.data.progress,
         mode,
         this.plugin.data.settings.sessionLength,
-        topicId
+        topicId,
+        Date.now(),
+        bookExercises
       );
     }
 
@@ -214,7 +233,8 @@ export class GrammarTrainerView extends ItemView {
     this.rootEl.empty();
 
     const { pack } = getActivePack(this.plugin.data);
-    const mistakesCount = getMistakeCount(pack, this.plugin.data.progress);
+    const bookExercises = this.plugin.getCachedBookExercises();
+    const mistakesCount = getMistakeCount(pack, this.plugin.data.progress, bookExercises);
 
     const topbar = this.rootEl.createDiv({ cls: "mgt-topbar" });
     const island = topbar.createDiv({ cls: "mgt-island-bar" });
@@ -232,8 +252,23 @@ export class GrammarTrainerView extends ItemView {
     focusBtn.type = "button";
     focusBtn.addEventListener("click", () => this.startSession("focus"));
 
+    if (bookExercises.length > 0) {
+      const booksBtn = island.createEl("button", {
+        cls: `mgt-island-btn ${
+          this.mode === "books" && !this.isMapOpen && !this.isRulesOpen
+            ? "is-active"
+            : ""
+        }`,
+        text: "Книги"
+      });
+      booksBtn.type = "button";
+      booksBtn.addEventListener("click", () => {
+        void this.plugin.loadBookExercises().then(() => this.startSession("books"));
+      });
+    }
+
     const mistakesLabel =
-      mistakesCount > 0 ? `Ошибки (${mistakesCount})` : "Ошибки";
+      mistakesCount > 0 ? `Ошибки ${mistakesCount}` : "Ошибки";
     const mistakesBtn = island.createEl("button", {
       cls: `mgt-island-btn ${
         this.mode === "mistakes" && !this.isMapOpen && !this.isRulesOpen ? "is-active" : ""
@@ -336,18 +371,21 @@ export class GrammarTrainerView extends ItemView {
 
     if (this.queue.length === 0) {
       const emptyCard = this.stageEl.createDiv({ cls: "mgt-card mgt-empty-state" });
-      emptyCard.createDiv({
-        cls: "mgt-empty-title",
-        text: this.mode === "mistakes" ? "Ошибок нет" : "Нет упражнений"
-      });
-      emptyCard.createDiv({
-        cls: "mgt-empty-sub",
-        text:
-          this.mode === "mistakes"
-            ? "Все ошибки уже отработаны."
-            : "Проверь источник пакета в настройках."
-      });
-      if (this.mode === "mistakes") {
+      const title =
+        this.mode === "mistakes"
+          ? "Ошибок нет"
+          : this.mode === "books"
+            ? "Нет цитат"
+            : "Нет упражнений";
+      const sub =
+        this.mode === "mistakes"
+          ? "Все ошибки уже отработаны."
+          : this.mode === "books"
+            ? "Проверь путь к файлу цитат в настройках."
+            : "Проверь источник пакета в настройках.";
+      emptyCard.createDiv({ cls: "mgt-empty-title", text: title });
+      emptyCard.createDiv({ cls: "mgt-empty-sub", text: sub });
+      if (this.mode === "mistakes" || this.mode === "books") {
         const backBtn = emptyCard.createEl("button", {
           cls: "mgt-secondary-btn mgt-summary-btn",
           text: "К фокусу дня"
@@ -416,7 +454,11 @@ export class GrammarTrainerView extends ItemView {
     const { pack } = getActivePack(this.plugin.data);
     const todayKey = getLocalDateKey();
     const todayAnswered = this.plugin.data.progress.daily[todayKey]?.answered ?? 0;
-    const mistakesLeft = getMistakeCount(pack, this.plugin.data.progress);
+    const mistakesLeft = getMistakeCount(
+      pack,
+      this.plugin.data.progress,
+      this.plugin.getCachedBookExercises()
+    );
     const focusTopic = pack.topics.find(
       (t) => t.id === this.plugin.data.dailyFocus?.topicId
     );
@@ -458,9 +500,39 @@ export class GrammarTrainerView extends ItemView {
     const { pack } = getActivePack(this.plugin.data);
     const accuracy = Math.round((this.sessionCorrect / this.queue.length) * 100);
     const overall = getOverallMastery(pack, this.plugin.data.progress);
-    const mistakesLeft = getMistakeCount(pack, this.plugin.data.progress);
+    const mistakesLeft = getMistakeCount(
+      pack,
+      this.plugin.data.progress,
+      this.plugin.getCachedBookExercises()
+    );
 
     const card = this.stageEl.createDiv({ cls: "mgt-card mgt-empty-state" });
+
+    if (this.mode === "books") {
+      const iconEl = card.createDiv({ cls: "mgt-done-icon" });
+      setIcon(iconEl, "book-open");
+      card.createDiv({ cls: "mgt-empty-title", text: "Сет из книг пройден" });
+      card.createDiv({
+        cls: "mgt-empty-sub",
+        text: `${this.sessionCorrect} / ${this.queue.length} · ${accuracy}%`
+      });
+
+      const actions = card.createDiv({ cls: "mgt-summary-actions" });
+      const moreBooksBtn = actions.createEl("button", {
+        cls: "mgt-secondary-btn",
+        text: "Ещё из книг"
+      });
+      moreBooksBtn.type = "button";
+      moreBooksBtn.addEventListener("click", () => this.startSession("books"));
+
+      const focusBtn = actions.createEl("button", {
+        cls: "mgt-secondary-btn",
+        text: "Фокус дня"
+      });
+      focusBtn.type = "button";
+      focusBtn.addEventListener("click", () => this.startSession("focus"));
+      return;
+    }
 
     if (this.mode === "focus") {
       const iconEl = card.createDiv({ cls: "mgt-done-icon" });

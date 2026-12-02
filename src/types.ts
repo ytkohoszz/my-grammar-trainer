@@ -22,6 +22,7 @@ export interface GrammarExercise {
   answer: string;
   acceptedAnswers?: string[];
   explanation: string;
+  sourceBook?: string;
 }
 
 export interface GrammarPack {
@@ -61,7 +62,7 @@ export interface CachedRulesPack {
   pack: RulesPack;
 }
 
-export type SessionMode = "focus" | "smart" | "mistakes" | "topic";
+export type SessionMode = "focus" | "books" | "smart" | "mistakes" | "topic";
 
 export interface DailyFocusState {
   date: string;
@@ -125,6 +126,7 @@ export const DEFAULT_PROGRESS: GrammarProgress = {
 
 export interface GrammarTrainerSettings {
   packSourceUrl: string;
+  quotesFilePath: string;
   dailyGoal: number;
   sessionLength: number;
 }
@@ -132,6 +134,7 @@ export interface GrammarTrainerSettings {
 export const DEFAULT_SETTINGS: GrammarTrainerSettings = {
   packSourceUrl:
     "https://raw.githubusercontent.com/ytkohoszz/my-grammar-trainer/master/packs/grammar-pack.json",
+  quotesFilePath: "Знания/Цитаты из книг.md",
   dailyGoal: 6,
   sessionLength: 12
 };

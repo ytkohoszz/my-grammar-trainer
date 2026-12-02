@@ -72,6 +72,13 @@ export function renderExerciseCard(
     }
   });
 
+  if (exercise.sourceBook) {
+    const sourceRow = card.createDiv({ cls: "mgt-source-book" });
+    const bookIcon = sourceRow.createSpan({ cls: "mgt-source-icon" });
+    setIcon(bookIcon, "book-open");
+    sourceRow.createSpan({ cls: "mgt-source-title", text: exercise.sourceBook });
+  }
+
   let answered = false;
   const feedbackSlot = card.createDiv({ cls: "mgt-feedback-slot" });
 
