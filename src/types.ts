@@ -1,6 +1,13 @@
 export type CefrLevel = "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
 
-export type ExerciseType = "cloze" | "error" | "transform" | "input";
+export type ExerciseType = "cloze" | "error" | "transform" | "input" | "proofread";
+
+export interface ProofreadFix {
+  wordIndex: number;
+  options: string[];
+  answer: string;
+  explanation: string;
+}
 
 export interface GrammarTopic {
   id: string;
@@ -19,6 +26,7 @@ export interface GrammarExercise {
   options?: string[];
   tokens?: string[];
   errorWordIndex?: number;
+  fixes?: ProofreadFix[];
   answer: string;
   acceptedAnswers?: string[];
   explanation: string;
@@ -129,6 +137,7 @@ export interface GrammarTrainerSettings {
   quotesFilePath: string;
   enableEpubExtraction: boolean;
   booksFolderPath: string;
+  autoAdvanceOnCorrect: boolean;
   dailyGoal: number;
   sessionLength: number;
 }
@@ -139,6 +148,7 @@ export const DEFAULT_SETTINGS: GrammarTrainerSettings = {
   quotesFilePath: "Знания/Цитаты из книг.md",
   enableEpubExtraction: true,
   booksFolderPath: "Знания/Книги",
+  autoAdvanceOnCorrect: false,
   dailyGoal: 6,
   sessionLength: 12
 };

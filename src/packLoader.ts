@@ -1,4 +1,5 @@
 import { requestUrl } from "obsidian";
+import { PROOFREAD_EXERCISES } from "./proofreadPack";
 import { STARTER_PACK } from "./starterPack";
 import { STARTER_RULES } from "./starterRules";
 import {
@@ -11,9 +12,12 @@ import {
   GrammarRule,
   GrammarTopic,
   PluginData,
+  ProofreadFix,
   RuleExample,
   RulesPack
 } from "./types";
+
+const mergedPackCache = new WeakMap<GrammarPack, GrammarPack>();
 
 const VALID_LEVELS: ReadonlySet<string> = new Set<CefrLevel>([
   "A1",
@@ -28,7 +32,8 @@ const VALID_TYPES: ReadonlySet<string> = new Set<ExerciseType>([
   "cloze",
   "error",
   "transform",
-  "input"
+  "input",
+  "proofread"
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -66,6 +71,30 @@ function parseStringArray(raw: unknown): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+function parseProofreadFixes(raw: unknown): ProofreadFix[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const fixes: ProofreadFix[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    if (
+      typeof item.wordIndex !== "number" ||
+      !Number.isInteger(item.wordIndex) ||
+      typeof item.answer !== "string"
+    ) {
+      continue;
+    }
+    const options = parseStringArray(item.options);
+    if (!options || options.length === 0) continue;
+    fixes.push({
+      wordIndex: item.wordIndex,
+      options,
+      answer: item.answer.trim(),
+      explanation: typeof item.explanation === "string" ? item.explanation.trim() : ""
+    });
+  }
+  return fixes.length > 0 ? fixes : undefined;
+}
+
 function parseExercise(
   raw: unknown,
   index: number,
@@ -84,12 +113,31 @@ function parseExercise(
     throw new Error(`Exercise ${index} references unknown topicId "${topicId}"`);
   }
 
+  const fixes = parseProofreadFixes(raw.fixes);
+  if (type === "proofread" && (!fixes || fixes.length === 0)) {
+    throw new Error(`Proofread exercise ${index} must contain non-empty 'fixes'`);
+  }
+
   const answer =
     typeof raw.answer === "string"
       ? raw.answer.trim()
-      : (() => {
-          throw new Error(`Invalid answer in exercises[${index}]`);
-        })();
+      : fixes
+        ? fixes.map((f) => f.answer).join(" / ")
+        : (() => {
+            throw new Error(`Invalid answer in exercises[${index}]`);
+          })();
+
+  const explanation =
+    typeof raw.explanation === "string" && raw.explanation.trim().length > 0
+      ? raw.explanation.trim()
+      : fixes
+        ? fixes
+            .map((f) => f.explanation)
+            .filter(Boolean)
+            .join(" ")
+        : (() => {
+            throw new Error(`Invalid explanation in exercises[${index}]`);
+          })();
 
   return {
     id: asNonEmptyString(raw.id, `exercises[${index}].id`),
@@ -103,9 +151,10 @@ function parseExercise(
       typeof raw.errorWordIndex === "number" && Number.isInteger(raw.errorWordIndex)
         ? raw.errorWordIndex
         : undefined,
+    fixes,
     answer,
     acceptedAnswers: parseStringArray(raw.acceptedAnswers),
-    explanation: asNonEmptyString(raw.explanation, `exercises[${index}].explanation`)
+    explanation
   };
 }
 
@@ -224,6 +273,25 @@ export async function fetchAndCacheRulesPack(url: string): Promise<CachedRulesPa
   };
 }
 
+function withBuiltInProofread(basePack: GrammarPack): GrammarPack {
+  const cached = mergedPackCache.get(basePack);
+  if (cached) return cached;
+
+  const topicIds = new Set(basePack.topics.map((t) => t.id));
+  const existingIds = new Set(basePack.exercises.map((e) => e.id));
+  const extra = PROOFREAD_EXERCISES.filter(
+    (ex) => topicIds.has(ex.topicId) && !existingIds.has(ex.id)
+  );
+
+  const merged: GrammarPack =
+    extra.length > 0
+      ? { ...basePack, exercises: [...basePack.exercises, ...extra] }
+      : basePack;
+
+  mergedPackCache.set(basePack, merged);
+  return merged;
+}
+
 export function getActivePack(data: PluginData): {
   pack: GrammarPack;
   isRemote: boolean;
@@ -231,13 +299,13 @@ export function getActivePack(data: PluginData): {
 } {
   if (data.cachedPack) {
     return {
-      pack: data.cachedPack.pack,
+      pack: withBuiltInProofread(data.cachedPack.pack),
       isRemote: true,
       fetchedAt: data.cachedPack.fetchedAt
     };
   }
   return {
-    pack: STARTER_PACK,
+    pack: withBuiltInProofread(STARTER_PACK),
     isRemote: false,
     fetchedAt: null
   };

@@ -1,11 +1,16 @@
 import { setIcon } from "obsidian";
-import { checkExerciseAnswer } from "./engine";
-import { GrammarExercise, GrammarRule, GrammarTopic } from "./types";
+import { checkExerciseAnswer, normalizeAnswer } from "./engine";
+import { GrammarExercise, GrammarRule, GrammarTopic, ProofreadFix } from "./types";
 
 export interface ExerciseCardCallbacks {
   onAnswered: (isCorrect: boolean) => void;
   onNext: () => void;
   onOpenRule?: (topicId: string) => void;
+}
+
+export interface ExerciseCardOptions {
+  rule?: GrammarRule;
+  autoAdvance?: boolean;
 }
 
 function shuffleTokens(tokens: string[]): string[] {
@@ -22,10 +27,19 @@ export function renderExerciseCard(
   exercise: GrammarExercise,
   topic: GrammarTopic | undefined,
   callbacks: ExerciseCardCallbacks,
-  rule?: GrammarRule
-): void {
+  options: ExerciseCardOptions = {}
+): () => void {
   container.empty();
+  const { rule, autoAdvance = false } = options;
   const card = container.createDiv({ cls: "mgt-card mgt-exercise-card" });
+
+  let autoAdvanceTimer: number | null = null;
+  const cancelAutoAdvance = () => {
+    if (autoAdvanceTimer !== null) {
+      window.clearTimeout(autoAdvanceTimer);
+      autoAdvanceTimer = null;
+    }
+  };
 
   const hasQuickRule = Boolean(rule && (rule.formula || rule.pitfall));
   const meta = card.createEl("button", {
@@ -86,12 +100,23 @@ export function renderExerciseCard(
     if (answered) return;
     answered = true;
     callbacks.onAnswered(isCorrect);
+
+    const handleNext = () => {
+      cancelAutoAdvance();
+      callbacks.onNext();
+    };
+
     renderFeedback(
       feedbackSlot,
       exercise,
       isCorrect,
       userAnswerDisplay,
-      callbacks.onNext
+      handleNext,
+      autoAdvance && isCorrect,
+      (timerId) => {
+        autoAdvanceTimer = timerId;
+      },
+      cancelAutoAdvance
     );
   };
 
@@ -99,11 +124,15 @@ export function renderExerciseCard(
     renderCloze(card, feedbackSlot, exercise, () => answered, finalize);
   } else if (exercise.type === "error") {
     renderErrorSpotting(card, feedbackSlot, exercise, () => answered, finalize);
+  } else if (exercise.type === "proofread") {
+    renderProofread(card, feedbackSlot, exercise, () => answered, finalize);
   } else if (exercise.type === "transform") {
     renderTransform(card, feedbackSlot, exercise, () => answered, finalize);
   } else {
     renderInput(card, feedbackSlot, exercise, () => answered, finalize);
   }
+
+  return cancelAutoAdvance;
 }
 
 function renderCloze(
@@ -239,6 +268,126 @@ function renderErrorSpotting(
         });
       }
       finalize(isCorrect, opt);
+    });
+  });
+}
+
+function applyWordWithPunctuation(originalWord: string, replacement: string): string {
+  const punctMatch = /([.,!?;:]+)$/.exec(originalWord);
+  if (!punctMatch) return replacement;
+  if (/[.,!?;:]$/.test(replacement)) return replacement;
+  return replacement + punctMatch[1];
+}
+
+function renderProofread(
+  card: HTMLElement,
+  beforeEl: HTMLElement,
+  exercise: GrammarExercise,
+  isAnswered: () => boolean,
+  finalize: (isCorrect: boolean, userAnswer?: string) => void
+): void {
+  const fixes = exercise.fixes ?? [];
+  const totalFixes = fixes.length;
+  const fixByWordIndex = new Map<number, ProofreadFix>();
+  for (const fix of fixes) {
+    fixByWordIndex.set(fix.wordIndex, fix);
+  }
+
+  const remainingText = (left: number): string => {
+    if (left === totalFixes) {
+      return totalFixes === 1 ? "Найди 1 ошибку" : `Найди ${totalFixes} ошибки`;
+    }
+    return left === 1 ? "Осталась 1 ошибка" : `Осталось: ${left}`;
+  };
+
+  const hintEl = card.createDiv({
+    cls: "mgt-hint-line",
+    text: remainingText(totalFixes)
+  });
+  card.insertBefore(hintEl, beforeEl);
+
+  const paragraphEl = card.createDiv({
+    cls: "mgt-prompt mgt-word-line mgt-proofread-text"
+  });
+  card.insertBefore(paragraphEl, beforeEl);
+
+  const optionsWrap = card.createDiv({ cls: "mgt-options-grid is-hidden" });
+  card.insertBefore(optionsWrap, beforeEl);
+
+  const words = exercise.prompt.split(/\s+/);
+  const resolvedIndices = new Set<number>();
+  const wordButtons: HTMLButtonElement[] = [];
+  let activeWordIdx: number | null = null;
+  let hadMistake = false;
+
+  const showOptionsForFix = (fix: ProofreadFix, wordBtn: HTMLButtonElement) => {
+    optionsWrap.empty();
+    optionsWrap.removeClass("is-hidden");
+    hintEl.setText("Выбери замену");
+
+    const shuffledOpts = shuffleTokens(fix.options);
+    shuffledOpts.forEach((opt, optIdx) => {
+      const btn = optionsWrap.createEl("button", {
+        cls: "mgt-option-btn",
+        attr: { "data-shortcut": String(optIdx + 1) }
+      });
+      btn.type = "button";
+      btn.createSpan({ cls: "mgt-key-hint", text: String(optIdx + 1) });
+      btn.createSpan({ text: opt });
+
+      btn.addEventListener("click", () => {
+        if (isAnswered() || activeWordIdx !== fix.wordIndex) return;
+        const isFixCorrect = normalizeAnswer(opt) === normalizeAnswer(fix.answer);
+        if (!isFixCorrect) hadMistake = true;
+
+        resolvedIndices.add(fix.wordIndex);
+        activeWordIdx = null;
+
+        wordBtn.removeClass("is-located");
+        wordBtn.addClass(isFixCorrect ? "is-fixed-ok" : "is-fixed-err");
+        wordBtn.setText(applyWordWithPunctuation(words[fix.wordIndex], fix.answer));
+        wordBtn.disabled = true;
+
+        optionsWrap.addClass("is-hidden");
+        optionsWrap.empty();
+
+        const remaining = totalFixes - resolvedIndices.size;
+        if (remaining <= 0) {
+          hintEl.setText(hadMistake ? "Проверь разбор ниже" : "Текст исправлен");
+          finalize(!hadMistake);
+        } else {
+          hintEl.setText(remainingText(remaining));
+        }
+      });
+    });
+
+    window.requestAnimationFrame(() => {
+      optionsWrap.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
+
+  words.forEach((word, idx) => {
+    const wordBtn = paragraphEl.createEl("button", {
+      cls: "mgt-word-btn mgt-proofread-word",
+      text: word
+    });
+    wordBtn.type = "button";
+    wordButtons.push(wordBtn);
+
+    wordBtn.addEventListener("click", () => {
+      if (isAnswered() || resolvedIndices.has(idx)) return;
+      const fix = fixByWordIndex.get(idx);
+      if (fix) {
+        if (activeWordIdx !== null && wordButtons[activeWordIdx]) {
+          wordButtons[activeWordIdx].removeClass("is-located");
+        }
+        activeWordIdx = idx;
+        wordBtn.addClass("is-located");
+        showOptionsForFix(fix, wordBtn);
+      } else {
+        wordBtn.addClass("is-miss");
+        window.setTimeout(() => wordBtn.removeClass("is-miss"), 350);
+      }
     });
   });
 }
@@ -424,11 +573,16 @@ function renderFeedback(
   exercise: GrammarExercise,
   isCorrect: boolean,
   userAnswer: string | undefined,
-  onNext: () => void
+  onNext: () => void,
+  shouldAutoAdvance: boolean,
+  registerTimer: (id: number) => void,
+  cancelAutoAdvance: () => void
 ): void {
   slot.empty();
   const box = slot.createDiv({
-    cls: `mgt-feedback ${isCorrect ? "is-correct" : "is-wrong"}`
+    cls: `mgt-feedback ${isCorrect ? "is-correct" : "is-wrong"} ${
+      shouldAutoAdvance ? "is-auto" : ""
+    }`
   });
 
   const head = box.createDiv({ cls: "mgt-feedback-head" });
@@ -437,7 +591,7 @@ function renderFeedback(
     text: isCorrect ? "Верно" : "Ошибка"
   });
 
-  if (!isCorrect) {
+  if (!isCorrect && exercise.type !== "proofread") {
     head.createSpan({
       cls: "mgt-feedback-answer",
       text: `Ответ: ${exercise.answer}`
@@ -449,10 +603,24 @@ function renderFeedback(
     });
   }
 
-  box.createDiv({
-    cls: "mgt-feedback-explanation",
-    text: exercise.explanation
-  });
+  if (exercise.type === "proofread" && exercise.fixes && exercise.fixes.length > 0) {
+    const list = box.createDiv({ cls: "mgt-feedback-list" });
+    for (const fix of exercise.fixes) {
+      const row = list.createDiv({ cls: "mgt-feedback-fix-row" });
+      row.createSpan({ cls: "mgt-feedback-fix-ans", text: fix.answer });
+      if (fix.explanation) {
+        row.createSpan({
+          cls: "mgt-feedback-explanation",
+          text: ` — ${fix.explanation}`
+        });
+      }
+    }
+  } else {
+    box.createDiv({
+      cls: "mgt-feedback-explanation",
+      text: exercise.explanation
+    });
+  }
 
   const nextRow = box.createDiv({ cls: "mgt-feedback-actions" });
   const nextBtn = nextRow.createEl("button", {
@@ -460,7 +628,27 @@ function renderFeedback(
     text: "Дальше"
   });
   nextBtn.type = "button";
-  nextBtn.addEventListener("click", onNext);
+  nextBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    onNext();
+  });
+
+  if (shouldAutoAdvance) {
+    box.createDiv({ cls: "mgt-auto-bar" });
+    const delayMs = exercise.type === "proofread" ? 1300 : 900;
+    box.style.setProperty("--mgt-auto-ms", `${delayMs}ms`);
+
+    const timerId = window.setTimeout(() => {
+      onNext();
+    }, delayMs);
+    registerTimer(timerId);
+
+    // Tap anywhere on the feedback box to pause auto-advance and read
+    box.addEventListener("click", () => {
+      cancelAutoAdvance();
+      box.removeClass("is-auto");
+    });
+  }
 
   window.requestAnimationFrame(() => {
     box.scrollIntoView({ behavior: "smooth", block: "nearest" });

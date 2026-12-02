@@ -13,7 +13,8 @@ const EXERCISE_DIFFICULTY_ORDER: Record<ExerciseType, number> = {
   cloze: 0,
   error: 1,
   transform: 2,
-  input: 3
+  input: 3,
+  proofread: 4
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -235,19 +236,33 @@ export function buildSessionQueue(
   }
 
   if (mode === "focus" && topicId) {
+    const topicPool = pack.exercises.filter((ex) => ex.topicId === topicId);
+    const proofreadPool = rankByPriority(
+      topicPool.filter((ex) => ex.type === "proofread")
+    );
+    const regularPool = rankByPriority(
+      topicPool.filter((ex) => ex.type !== "proofread")
+    );
+
+    const pickedProofread = targetLen >= 3 ? proofreadPool.slice(0, 1) : [];
+
     const matchingBook = rankByPriority(
       bookExercises.filter((ex) => ex.topicId === topicId)
     );
-    const maxBookMix = Math.min(2, Math.max(1, Math.floor(targetLen / 3)));
+    const maxBookMix = Math.min(
+      2,
+      Math.max(0, targetLen - pickedProofread.length - 2)
+    );
     const pickedBook = matchingBook.slice(0, maxBookMix);
 
-    const remainingSlots = Math.max(0, targetLen - pickedBook.length);
-    const topicExercises = rankByPriority(
-      pack.exercises.filter((ex) => ex.topicId === topicId)
-    ).slice(0, remainingSlots);
+    const remainingSlots = Math.max(
+      0,
+      targetLen - pickedProofread.length - pickedBook.length
+    );
+    const pickedRegular = regularPool.slice(0, remainingSlots);
 
-    const combined = [...topicExercises, ...pickedBook];
-    // Ramp gently from recognition (cloze/error) to production (transform/input)
+    const combined = [...pickedRegular, ...pickedBook, ...pickedProofread];
+    // Ramp from recognition (cloze/error) to production (transform/input/proofread)
     return combined.sort(
       (a, b) => EXERCISE_DIFFICULTY_ORDER[a.type] - EXERCISE_DIFFICULTY_ORDER[b.type]
     );

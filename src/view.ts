@@ -32,6 +32,7 @@ export class GrammarTrainerView extends ItemView {
   private currentIndex = 0;
   private sessionCorrect = 0;
   private currentAnswered = false;
+  private disposeCard: (() => void) | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: GrammarTrainerPlugin) {
     super(leaf);
@@ -76,7 +77,15 @@ export class GrammarTrainerView extends ItemView {
     this.startSession("focus");
   }
 
+  private clearCardLifecycle(): void {
+    if (this.disposeCard) {
+      this.disposeCard();
+      this.disposeCard = null;
+    }
+  }
+
   async onClose(): Promise<void> {
+    this.clearCardLifecycle();
     this.rootEl?.empty();
     this.rootEl = null;
     this.stageEl = null;
@@ -84,6 +93,7 @@ export class GrammarTrainerView extends ItemView {
   }
 
   startSession(mode: SessionMode, topicId?: string, forceBonus = false): void {
+    this.clearCardLifecycle();
     this.mode = mode;
     this.isMapOpen = false;
     this.isRulesOpen = false;
@@ -304,12 +314,14 @@ export class GrammarTrainerView extends ItemView {
   }
 
   private toggleMap(force?: boolean): void {
+    this.clearCardLifecycle();
     this.isMapOpen = force ?? !this.isMapOpen;
     if (this.isMapOpen) this.isRulesOpen = false;
     this.syncOverlays();
   }
 
   private toggleRules(force?: boolean, topicId?: string): void {
+    this.clearCardLifecycle();
     this.isRulesOpen = force ?? !this.isRulesOpen;
     if (this.isRulesOpen) {
       this.isMapOpen = false;
@@ -359,6 +371,7 @@ export class GrammarTrainerView extends ItemView {
   }
 
   private renderCurrentStep(): void {
+    this.clearCardLifecycle();
     if (!this.stageEl) return;
     this.stageEl.empty();
 
@@ -429,7 +442,7 @@ export class GrammarTrainerView extends ItemView {
     const cardHost = this.stageEl.createDiv({ cls: "mgt-card-host" });
     this.currentAnswered = false;
 
-    renderExerciseCard(
+    this.disposeCard = renderExerciseCard(
       cardHost,
       exercise,
       topic,
@@ -445,7 +458,10 @@ export class GrammarTrainerView extends ItemView {
         },
         onOpenRule: (topicId) => this.toggleRules(true, topicId)
       },
-      rule
+      {
+        rule,
+        autoAdvance: this.plugin.data.settings.autoAdvanceOnCorrect
+      }
     );
   }
 

@@ -544,6 +544,35 @@ button.mgt-word-btn.is-miss {
   background: color-mix(in oklch, var(--mgt-err) 14%, transparent);
 }
 
+/* --- Proofread Mini-Paragraph --- */
+.mgt-proofread-text {
+  gap: 5px 4px;
+  line-height: 1.5;
+}
+
+button.mgt-proofread-word {
+  font-size: 16.5px;
+  font-weight: 480;
+  padding: 4px 7px;
+  border-radius: 9px;
+}
+
+button.mgt-proofread-word.is-fixed-ok {
+  box-shadow: 0 0 0 0.75px color-mix(in oklch, var(--mgt-ok) 60%, transparent);
+  background: color-mix(in oklch, var(--mgt-ok) 15%, transparent);
+  color: var(--mgt-ok);
+  font-weight: 580;
+  cursor: default;
+}
+
+button.mgt-proofread-word.is-fixed-err {
+  box-shadow: 0 0 0 0.75px color-mix(in oklch, var(--mgt-warn) 60%, transparent);
+  background: color-mix(in oklch, var(--mgt-warn) 15%, transparent);
+  color: var(--mgt-warn);
+  font-weight: 580;
+  cursor: default;
+}
+
 /* --- Sentence Transform --- */
 .mgt-token-tray {
   min-height: 58px;
@@ -746,6 +775,8 @@ button.mgt-secondary-btn {
 }
 
 .mgt-feedback {
+  position: relative;
+  overflow: hidden;
   margin-top: 20px;
   padding: 16px 18px;
   border-radius: 16px;
@@ -754,6 +785,48 @@ button.mgt-secondary-btn {
   box-shadow: 0 0 0 0.5px var(--mgt-hairline);
   background: var(--mgt-surface-bg);
   animation: mgtSlideUp 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mgt-feedback-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mgt-feedback-fix-row {
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.mgt-feedback-fix-ans {
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+@keyframes mgtAutoShrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.mgt-auto-bar {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: var(--mgt-ok);
+  opacity: 0.7;
+  transform-origin: left center;
+}
+
+.mgt-feedback.is-auto .mgt-auto-bar {
+  display: block;
+  animation: mgtAutoShrink var(--mgt-auto-ms, 900ms) linear forwards;
 }
 
 .mgt-feedback.is-correct {
@@ -1269,6 +1342,13 @@ body.is-mobile button.mgt-word-btn,
 body.is-tablet button.mgt-word-btn {
   min-height: 40px;
   padding: 6px 10px;
+}
+
+body.is-mobile button.mgt-proofread-word,
+body.is-tablet button.mgt-proofread-word {
+  min-height: 36px;
+  font-size: 15.5px;
+  padding: 5px 8px;
 }
 
 body.is-mobile button.mgt-meta-btn,

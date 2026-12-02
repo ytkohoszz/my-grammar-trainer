@@ -161,6 +161,20 @@ export class GrammarTrainerSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("Автопереход при верном ответе")
+      .setDesc(
+        "Плавно переходить к следующему заданию через 0.9 сек. Тап по объяснению ставит паузу."
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.data.settings.autoAdvanceOnCorrect)
+          .onChange(async (value) => {
+            this.plugin.data.settings.autoAdvanceOnCorrect = value;
+            await this.plugin.savePluginData();
+          })
+      );
+
+    new Setting(containerEl)
       .setName("Длина сессии по теме")
       .setDesc("Количество упражнений при запуске темы из карты или разбора ошибок.")
       .addSlider((slider) =>
