@@ -127,6 +127,8 @@ export const DEFAULT_PROGRESS: GrammarProgress = {
 export interface GrammarTrainerSettings {
   packSourceUrl: string;
   quotesFilePath: string;
+  enableEpubExtraction: boolean;
+  booksFolderPath: string;
   dailyGoal: number;
   sessionLength: number;
 }
@@ -135,6 +137,8 @@ export const DEFAULT_SETTINGS: GrammarTrainerSettings = {
   packSourceUrl:
     "https://raw.githubusercontent.com/ytkohoszz/my-grammar-trainer/master/packs/grammar-pack.json",
   quotesFilePath: "Знания/Цитаты из книг.md",
+  enableEpubExtraction: true,
+  booksFolderPath: "Знания/Книги",
   dailyGoal: 6,
   sessionLength: 12
 };

@@ -12,6 +12,11 @@ import {
   fetchAndCacheRulesPack,
   getActivePack
 } from "./packLoader";
+import {
+  EpubSyncResult,
+  readCachedEpubExercises,
+  syncEpubExercises
+} from "./epubExtractor";
 import { GrammarTrainerSettingTab } from "./settings";
 import { loadQuoteExercises } from "./vaultQuotes";
 import {
@@ -43,7 +48,10 @@ const MONTHS_RU = [
 export default class GrammarTrainerPlugin extends Plugin {
   data: PluginData = { ...DEFAULT_PLUGIN_DATA };
   private dailySyncQueue: Promise<void> = Promise.resolve();
+  private quoteExercisesCache: GrammarExercise[] = [];
+  private epubExercisesCache: GrammarExercise[] = [];
   private bookExercisesCache: GrammarExercise[] = [];
+  private epubSyncTimer: number | null = null;
 
   async onload(): Promise<void> {
     await this.loadPluginData();
@@ -86,28 +94,102 @@ export default class GrammarTrainerPlugin extends Plugin {
       void this.loadBookExercises().then(() => {
         this.syncDashboardSnapshot();
       });
+
+      if (this.data.settings.enableEpubExtraction) {
+        this.epubSyncTimer = window.setTimeout(() => {
+          this.epubSyncTimer = null;
+          void this.syncEpubBookExercises(false);
+        }, 1500);
+      }
     });
+  }
+
+  private mergeBookExercises(): GrammarExercise[] {
+    const merged: GrammarExercise[] = [];
+    const seen = new Set<string>();
+
+    // Hand-picked quotes always take precedence over auto-extracted EPUB lines
+    for (const ex of this.quoteExercisesCache) {
+      if (!seen.has(ex.id)) {
+        seen.add(ex.id);
+        merged.push(ex);
+      }
+    }
+    if (this.data.settings.enableEpubExtraction) {
+      for (const ex of this.epubExercisesCache) {
+        if (!seen.has(ex.id)) {
+          seen.add(ex.id);
+          merged.push(ex);
+        }
+      }
+    }
+
+    this.bookExercisesCache = merged;
+    return merged;
   }
 
   async loadBookExercises(): Promise<GrammarExercise[]> {
     try {
-      this.bookExercisesCache = await loadQuoteExercises(
+      this.quoteExercisesCache = await loadQuoteExercises(
         this.app,
         this.data.settings.quotesFilePath
       );
     } catch (err) {
       console.error("[my-grammar-trainer] Failed to parse book quotes:", err);
-      this.bookExercisesCache = [];
+      this.quoteExercisesCache = [];
     }
-    return this.bookExercisesCache;
+
+    if (this.data.settings.enableEpubExtraction) {
+      try {
+        this.epubExercisesCache = await readCachedEpubExercises(this.app);
+      } catch (err) {
+        console.error("[my-grammar-trainer] Failed to read EPUB cache:", err);
+        this.epubExercisesCache = [];
+      }
+    } else {
+      this.epubExercisesCache = [];
+    }
+
+    return this.mergeBookExercises();
+  }
+
+  async syncEpubBookExercises(force = false): Promise<EpubSyncResult> {
+    if (!this.data.settings.enableEpubExtraction) {
+      this.epubExercisesCache = [];
+      this.mergeBookExercises();
+      this.syncDashboardSnapshot();
+      return { exercises: [], parsedBooks: 0, totalBooks: 0 };
+    }
+
+    const res = await syncEpubExercises(
+      this.app,
+      this.data.settings.booksFolderPath,
+      force
+    );
+    this.epubExercisesCache = res.exercises;
+    this.mergeBookExercises();
+    this.syncDashboardSnapshot();
+    return res;
   }
 
   getCachedBookExercises(): GrammarExercise[] {
     return this.bookExercisesCache;
   }
 
+  getBookSourcesStats(): { quotes: number; epub: number } {
+    return {
+      quotes: this.quoteExercisesCache.length,
+      epub: this.data.settings.enableEpubExtraction
+        ? this.epubExercisesCache.length
+        : 0
+    };
+  }
+
   onunload(): void {
-    // Leaves are automatically cleaned up by Obsidian when unloading.
+    if (this.epubSyncTimer !== null) {
+      window.clearTimeout(this.epubSyncTimer);
+      this.epubSyncTimer = null;
+    }
   }
 
   async openTrainer(mode: SessionMode = "focus", topicId?: string): Promise<void> {

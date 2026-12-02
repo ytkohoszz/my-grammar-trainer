@@ -1,16 +1,19 @@
 {
-    "name":  "my-grammar-trainer",
-    "version":  "1.0.8",
-    "description":  "Minimalist adaptive English grammar trainer for Obsidian.",
-    "main":  "main.js",
-    "scripts":  {
-                    "dev":  "node esbuild.config.mjs",
-                    "build":  "node node_modules/typescript/bin/tsc -noEmit -skipLibCheck \u0026\u0026 node esbuild.config.mjs production"
-                },
-    "devDependencies":  {
-                            "@types/node":  "^20.11.0",
-                            "esbuild":  "^0.21.5",
-                            "obsidian":  "^1.5.8",
-                            "typescript":  "^5.4.5"
-                        }
+    "name": "my-grammar-trainer",
+    "version": "1.0.9",
+    "description": "Minimalist adaptive English grammar trainer for Obsidian.",
+    "main": "main.js",
+    "scripts": {
+        "dev": "node esbuild.config.mjs",
+        "build": "node node_modules/typescript/bin/tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
+    },
+    "devDependencies": {
+        "@types/node": "^20.11.0",
+        "esbuild": "^0.21.5",
+        "obsidian": "^1.5.8",
+        "typescript": "^5.4.5"
+    },
+    "dependencies": {
+        "fflate": "^0.8.3"
+    }
 }

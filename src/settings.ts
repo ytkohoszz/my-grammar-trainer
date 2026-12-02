@@ -59,13 +59,13 @@ export class GrammarTrainerSettingTab extends PluginSettingTab {
           })
       );
 
-    const bookCount = this.plugin.getCachedBookExercises().length;
+    const bookStats = this.plugin.getBookSourcesStats();
     new Setting(containerEl)
       .setName("Файл цитат из книг")
       .setDesc(
-        bookCount > 0
-          ? `Найдено упражнений из цитат: ${bookCount}.`
-          : "Путь к заметке с английскими цитатами в хранилище."
+        bookStats.quotes > 0
+          ? `Найдено из цитат: ${bookStats.quotes} упр.`
+          : "Путь к заметке с английскими цитатами."
       )
       .addText((text) =>
         text
@@ -78,14 +78,73 @@ export class GrammarTrainerSettingTab extends PluginSettingTab {
           })
       )
       .addButton((btn) =>
-        btn.setButtonText("Пересканировать").onClick(async () => {
+        btn.setButtonText("Обновить").onClick(async () => {
           clearQuotesCache();
-          const list = await this.plugin.loadBookExercises();
+          await this.plugin.loadBookExercises();
           this.plugin.refreshOpenViews();
-          new Notice(`Найдено упражнений из книг: ${list.length}`);
+          const nextStats = this.plugin.getBookSourcesStats();
+          new Notice(`Из цитат: ${nextStats.quotes} упр.`);
           this.display();
         })
       );
+
+    new Setting(containerEl)
+      .setName("Извлечение из EPUB")
+      .setDesc(
+        bookStats.epub > 0
+          ? `В кэше: ${bookStats.epub} упр. (без спойлеров, с запасом −5% от прогресса).`
+          : "Автоматически брать предложения из прочитанных глав EPUB."
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.data.settings.enableEpubExtraction)
+          .onChange(async (value) => {
+            this.plugin.data.settings.enableEpubExtraction = value;
+            await this.plugin.savePluginData();
+            if (value) {
+              await this.plugin.syncEpubBookExercises(false);
+            } else {
+              await this.plugin.loadBookExercises();
+            }
+            this.plugin.refreshOpenViews();
+            this.display();
+          })
+      );
+
+    if (this.plugin.data.settings.enableEpubExtraction) {
+      new Setting(containerEl)
+        .setName("Папка заметок книг")
+        .setDesc("Сканируются книги со статусом «Читаю» и «Прочитано».")
+        .addText((text) =>
+          text
+            .setPlaceholder("Знания/Книги")
+            .setValue(this.plugin.data.settings.booksFolderPath)
+            .onChange(async (value) => {
+              this.plugin.data.settings.booksFolderPath = value.trim();
+              await this.plugin.savePluginData();
+            })
+        )
+        .addButton((btn) =>
+          btn.setButtonText("Пересканировать").onClick(async () => {
+            btn.setDisabled(true);
+            btn.setButtonText("Сканирование...");
+            try {
+              const res = await this.plugin.syncEpubBookExercises(true);
+              this.plugin.refreshOpenViews();
+              new Notice(
+                `Книг: ${res.totalBooks} · упражнений из EPUB: ${res.exercises.length}`
+              );
+              this.display();
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              new Notice(`Ошибка EPUB: ${message}`);
+            } finally {
+              btn.setDisabled(false);
+              btn.setButtonText("Пересканировать");
+            }
+          })
+        );
+    }
 
     new Setting(containerEl)
       .setName("Цель дня (Фокус)")
