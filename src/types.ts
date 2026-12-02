@@ -61,7 +61,13 @@ export interface CachedRulesPack {
   pack: RulesPack;
 }
 
-export type SessionMode = "smart" | "mistakes" | "topic";
+export type SessionMode = "focus" | "smart" | "mistakes" | "topic";
+
+export interface DailyFocusState {
+  date: string;
+  topicId: string;
+  completed: boolean;
+}
 
 export const SHARED_GRAMMAR_STATE_KEY = "my-grammar-trainer:dashboard-state";
 
@@ -119,12 +125,14 @@ export const DEFAULT_PROGRESS: GrammarProgress = {
 
 export interface GrammarTrainerSettings {
   packSourceUrl: string;
+  dailyGoal: number;
   sessionLength: number;
 }
 
 export const DEFAULT_SETTINGS: GrammarTrainerSettings = {
   packSourceUrl:
     "https://raw.githubusercontent.com/ytkohoszz/my-grammar-trainer/master/packs/grammar-pack.json",
+  dailyGoal: 6,
   sessionLength: 12
 };
 
@@ -132,6 +140,7 @@ export interface PluginData {
   settings: GrammarTrainerSettings;
   cachedPack: CachedPack | null;
   cachedRules?: CachedRulesPack | null;
+  dailyFocus?: DailyFocusState | null;
   progress: GrammarProgress;
 }
 
@@ -139,6 +148,7 @@ export const DEFAULT_PLUGIN_DATA: PluginData = {
   settings: { ...DEFAULT_SETTINGS },
   cachedPack: null,
   cachedRules: null,
+  dailyFocus: null,
   progress: {
     topics: {},
     exercises: {},

@@ -1,4 +1,6 @@
 import {
+  DailyFocusState,
+  ExerciseType,
   GrammarExercise,
   GrammarPack,
   GrammarProgress,
@@ -6,6 +8,13 @@ import {
   SessionMode,
   TopicStats
 } from "./types";
+
+const EXERCISE_DIFFICULTY_ORDER: Record<ExerciseType, number> = {
+  cloze: 0,
+  error: 1,
+  transform: 2,
+  input: 3
+};
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -52,9 +61,10 @@ export function computeEffectiveMastery(
   if (!stats || stats.attempts === 0) return 0;
 
   const daysSince = Math.max(0, (now - stats.lastPracticedAt) / DAY_MS);
-  // Gentle decay after 3 days of inactivity: -2 pts per extra day
-  const decay = daysSince > 3 ? (daysSince - 3) * 2 : 0;
-  return Math.max(0, Math.min(100, Math.round(stats.mastery - decay)));
+  // Soft decay only after 14 days of pause, never dropping below 50% of earned mastery
+  const decay = daysSince > 14 ? (daysSince - 14) * 1 : 0;
+  const floor = Math.round(stats.mastery * 0.5);
+  return Math.max(floor, Math.min(100, Math.round(stats.mastery - decay)));
 }
 
 export function recordExerciseAnswer(
@@ -126,6 +136,77 @@ function spreadTopics(queue: GrammarExercise[]): GrammarExercise[] {
   return result;
 }
 
+export function pickDailyFocusTopic(
+  pack: GrammarPack,
+  progress: GrammarProgress,
+  savedFocus: DailyFocusState | null | undefined,
+  excludeTopicId?: string,
+  now = Date.now()
+): DailyFocusState | null {
+  const todayKey = getLocalDateKey(now);
+
+  if (
+    !excludeTopicId &&
+    savedFocus &&
+    savedFocus.date === todayKey &&
+    pack.topics.some((t) => t.id === savedFocus.topicId) &&
+    pack.exercises.some((e) => e.topicId === savedFocus.topicId)
+  ) {
+    return savedFocus;
+  }
+
+  const topicsWithEx = pack.topics.filter((t) =>
+    pack.exercises.some((e) => e.topicId === t.id)
+  );
+  if (topicsWithEx.length === 0) return null;
+
+  const candidates =
+    excludeTopicId && topicsWithEx.length > 1
+      ? topicsWithEx.filter((t) => t.id !== excludeTopicId)
+      : topicsWithEx;
+
+  const mistakesByTopic = new Map<string, number>();
+  for (const ex of pack.exercises) {
+    if (progress.exercises[ex.id]?.needsReview) {
+      mistakesByTopic.set(ex.topicId, (mistakesByTopic.get(ex.topicId) ?? 0) + 1);
+    }
+  }
+
+  const withMistakes = candidates
+    .filter((t) => (mistakesByTopic.get(t.id) ?? 0) > 0)
+    .sort((a, b) => (mistakesByTopic.get(b.id) ?? 0) - (mistakesByTopic.get(a.id) ?? 0));
+  if (withMistakes.length > 0) {
+    return { date: todayKey, topicId: withMistakes[0].id, completed: false };
+  }
+
+  const weakStarted = candidates
+    .filter((t) => {
+      const stats = progress.topics[t.id];
+      return stats && stats.attempts > 0 && computeEffectiveMastery(stats, now) < 75;
+    })
+    .sort(
+      (a, b) =>
+        computeEffectiveMastery(progress.topics[a.id], now) -
+        computeEffectiveMastery(progress.topics[b.id], now)
+    );
+  if (weakStarted.length > 0) {
+    return { date: todayKey, topicId: weakStarted[0].id, completed: false };
+  }
+
+  const unstarted = candidates.find((t) => (progress.topics[t.id]?.attempts ?? 0) === 0);
+  if (unstarted) {
+    return { date: todayKey, topicId: unstarted.id, completed: false };
+  }
+
+  const oldest = [...candidates].sort(
+    (a, b) =>
+      (progress.topics[a.id]?.lastPracticedAt ?? 0) -
+      (progress.topics[b.id]?.lastPracticedAt ?? 0)
+  )[0];
+
+  return { date: todayKey, topicId: oldest.id, completed: false };
+}
+
 export function buildSessionQueue(
   pack: GrammarPack,
   progress: GrammarProgress,
@@ -135,6 +216,26 @@ export function buildSessionQueue(
   now = Date.now()
 ): GrammarExercise[] {
   const targetLen = Math.max(1, length);
+
+  if (mode === "focus" && topicId) {
+    const topicExercises = pack.exercises.filter((ex) => ex.topicId === topicId);
+    const picked = shuffleArray(topicExercises)
+      .sort((a, b) => {
+        const aMistake = progress.exercises[a.id]?.needsReview ? 1 : 0;
+        const bMistake = progress.exercises[b.id]?.needsReview ? 1 : 0;
+        if (aMistake !== bMistake) return bMistake - aMistake;
+
+        const aTime = progress.exercises[a.id]?.lastAttemptAt ?? 0;
+        const bTime = progress.exercises[b.id]?.lastAttemptAt ?? 0;
+        return aTime - bTime;
+      })
+      .slice(0, targetLen);
+
+    // Ramp gently from recognition (cloze/error) to production (transform/input)
+    return picked.sort(
+      (a, b) => EXERCISE_DIFFICULTY_ORDER[a.type] - EXERCISE_DIFFICULTY_ORDER[b.type]
+    );
+  }
 
   if (mode === "topic" && topicId) {
     const topicExercises = pack.exercises.filter((ex) => ex.topicId === topicId);

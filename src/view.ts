@@ -1,8 +1,10 @@
 import { ItemView, WorkspaceLeaf, setIcon } from "obsidian";
 import {
   buildSessionQueue,
+  getLocalDateKey,
   getMistakeCount,
-  getOverallMastery
+  getOverallMastery,
+  pickDailyFocusTopic
 } from "./engine";
 import { renderExerciseCard } from "./exerciseCard";
 import type GrammarTrainerPlugin from "./main";
@@ -19,10 +21,12 @@ export class GrammarTrainerView extends ItemView {
   private stageEl: HTMLElement | null = null;
   private mapHostEl: HTMLElement | null = null;
 
-  private mode: SessionMode = "smart";
+  private mode: SessionMode = "focus";
   private selectedTopicId: string | undefined = undefined;
   private isMapOpen = false;
   private isRulesOpen = false;
+  private isBonusSession = false;
+  private showDailyDone = false;
   private activeRuleTopicId: string | undefined = undefined;
   private queue: GrammarExercise[] = [];
   private currentIndex = 0;
@@ -66,7 +70,7 @@ export class GrammarTrainerView extends ItemView {
       this.handleKeydown(e);
     });
 
-    this.startSession("smart");
+    this.startSession("focus");
   }
 
   async onClose(): Promise<void> {
@@ -76,20 +80,64 @@ export class GrammarTrainerView extends ItemView {
     this.mapHostEl = null;
   }
 
-  startSession(mode: SessionMode, topicId?: string): void {
+  startSession(mode: SessionMode, topicId?: string, forceBonus = false): void {
     this.mode = mode;
-    this.selectedTopicId = topicId;
     this.isMapOpen = false;
     this.isRulesOpen = false;
+    this.isBonusSession = forceBonus;
+    this.showDailyDone = false;
 
     const { pack } = getActivePack(this.plugin.data);
-    this.queue = buildSessionQueue(
-      pack,
-      this.plugin.data.progress,
-      mode,
-      this.plugin.data.settings.sessionLength,
-      topicId
-    );
+    const todayKey = getLocalDateKey();
+
+    if (mode === "focus") {
+      const saved = this.plugin.data.dailyFocus;
+      if (!forceBonus && !topicId && saved && saved.date === todayKey && saved.completed) {
+        this.selectedTopicId = saved.topicId;
+        this.queue = [];
+        this.showDailyDone = true;
+        this.currentIndex = 0;
+        this.sessionCorrect = 0;
+        this.currentAnswered = false;
+        this.renderLayout();
+        return;
+      }
+
+      let targetTopicId = topicId;
+      if (!targetTopicId) {
+        const picked = pickDailyFocusTopic(
+          pack,
+          this.plugin.data.progress,
+          forceBonus ? null : saved,
+          forceBonus ? saved?.topicId : undefined
+        );
+        targetTopicId = picked?.topicId;
+        if (picked && !forceBonus) {
+          this.plugin.data.dailyFocus = picked;
+          void this.plugin.savePluginData();
+        }
+      }
+
+      this.selectedTopicId = targetTopicId;
+      const goal = Math.max(1, this.plugin.data.settings.dailyGoal || 6);
+      this.queue = buildSessionQueue(
+        pack,
+        this.plugin.data.progress,
+        "focus",
+        goal,
+        targetTopicId
+      );
+    } else {
+      this.selectedTopicId = topicId;
+      this.queue = buildSessionQueue(
+        pack,
+        this.plugin.data.progress,
+        mode,
+        this.plugin.data.settings.sessionLength,
+        topicId
+      );
+    }
+
     this.currentIndex = 0;
     this.sessionCorrect = 0;
     this.currentAnswered = false;
@@ -132,6 +180,15 @@ export class GrammarTrainerView extends ItemView {
 
     if (this.isMapOpen || this.isRulesOpen) return;
 
+    if (e.code === "KeyH" || e.key === "h" || e.key === "H") {
+      const hintToggle = this.stageEl?.querySelector<HTMLButtonElement>(".mgt-meta-btn");
+      if (hintToggle) {
+        e.preventDefault();
+        hintToggle.click();
+      }
+      return;
+    }
+
     if (!this.currentAnswered && ["1", "2", "3", "4"].includes(e.key)) {
       const btn = this.stageEl?.querySelector<HTMLButtonElement>(
         `.mgt-option-btn[data-shortcut="${e.key}"]`
@@ -162,14 +219,18 @@ export class GrammarTrainerView extends ItemView {
     const topbar = this.rootEl.createDiv({ cls: "mgt-topbar" });
     const island = topbar.createDiv({ cls: "mgt-island-bar" });
 
-    const smartBtn = island.createEl("button", {
+    const focusBtn = island.createEl("button", {
       cls: `mgt-island-btn ${
-        this.mode === "smart" && !this.isMapOpen && !this.isRulesOpen ? "is-active" : ""
+        (this.mode === "focus" || this.mode === "smart") &&
+        !this.isMapOpen &&
+        !this.isRulesOpen
+          ? "is-active"
+          : ""
       }`,
-      text: "Умная"
+      text: "Фокус"
     });
-    smartBtn.type = "button";
-    smartBtn.addEventListener("click", () => this.startSession("smart"));
+    focusBtn.type = "button";
+    focusBtn.addEventListener("click", () => this.startSession("focus"));
 
     const mistakesLabel =
       mistakesCount > 0 ? `Ошибки (${mistakesCount})` : "Ошибки";
@@ -268,63 +329,128 @@ export class GrammarTrainerView extends ItemView {
 
     const { pack } = getActivePack(this.plugin.data);
 
+    if (this.showDailyDone) {
+      this.renderDailyDone();
+      return;
+    }
+
     if (this.queue.length === 0) {
       const emptyCard = this.stageEl.createDiv({ cls: "mgt-card mgt-empty-state" });
       emptyCard.createDiv({
         cls: "mgt-empty-title",
-        text:
-          this.mode === "mistakes"
-            ? "Ошибок для разбора нет"
-            : "Упражнения не найдены"
+        text: this.mode === "mistakes" ? "Ошибок нет" : "Нет упражнений"
       });
       emptyCard.createDiv({
         cls: "mgt-empty-sub",
         text:
           this.mode === "mistakes"
-            ? "Все ранее допущенные ошибки уже отработаны."
-            : "Проверьте источник пакета упражнений в настройках плагина."
+            ? "Все ошибки уже отработаны."
+            : "Проверь источник пакета в настройках."
       });
       if (this.mode === "mistakes") {
         const backBtn = emptyCard.createEl("button", {
-          cls: "mgt-primary-btn mgt-summary-btn",
-          text: "Начать умную сессию"
+          cls: "mgt-secondary-btn mgt-summary-btn",
+          text: "К фокусу дня"
         });
         backBtn.type = "button";
-        backBtn.addEventListener("click", () => this.startSession("smart"));
+        backBtn.addEventListener("click", () => this.startSession("focus"));
       }
       return;
     }
 
     if (this.currentIndex >= this.queue.length) {
+      if (
+        this.mode === "focus" &&
+        !this.isBonusSession &&
+        this.plugin.data.dailyFocus
+      ) {
+        this.plugin.data.dailyFocus.completed = true;
+        void this.plugin.savePluginData();
+      }
       this.renderSummary();
       return;
     }
 
-    const progressWrap = this.stageEl.createDiv({ cls: "mgt-progress-track" });
+    const stageHead = this.stageEl.createDiv({ cls: "mgt-stage-head" });
+    const progressWrap = stageHead.createDiv({ cls: "mgt-progress-track" });
     const progressFill = progressWrap.createDiv({ cls: "mgt-progress-fill" });
     const pct = Math.round((this.currentIndex / this.queue.length) * 100);
     progressFill.style.width = `${pct}%`;
+    stageHead.createSpan({
+      cls: "mgt-step-counter",
+      text: `${this.currentIndex + 1}/${this.queue.length}`
+    });
 
     const exercise = this.queue[this.currentIndex];
     const topic: GrammarTopic | undefined = pack.topics.find(
       (t) => t.id === exercise.topicId
     );
+    const rulesPack = getActiveRules(this.plugin.data);
+    const rule = rulesPack.rules.find((r) => r.topicId === exercise.topicId);
 
     const cardHost = this.stageEl.createDiv({ cls: "mgt-card-host" });
     this.currentAnswered = false;
 
-    renderExerciseCard(cardHost, exercise, topic, {
-      onAnswered: (isCorrect) => {
-        this.currentAnswered = true;
-        if (isCorrect) this.sessionCorrect++;
-        void this.plugin.recordExerciseResult(exercise, isCorrect);
+    renderExerciseCard(
+      cardHost,
+      exercise,
+      topic,
+      {
+        onAnswered: (isCorrect) => {
+          this.currentAnswered = true;
+          if (isCorrect) this.sessionCorrect++;
+          void this.plugin.recordExerciseResult(exercise, isCorrect);
+        },
+        onNext: () => {
+          this.currentIndex++;
+          this.renderCurrentStep();
+        },
+        onOpenRule: (topicId) => this.toggleRules(true, topicId)
       },
-      onNext: () => {
-        this.currentIndex++;
-        this.renderCurrentStep();
-      },
-      onOpenRule: (topicId) => this.toggleRules(true, topicId)
+      rule
+    );
+  }
+
+  private renderDailyDone(): void {
+    if (!this.stageEl) return;
+    const { pack } = getActivePack(this.plugin.data);
+    const todayKey = getLocalDateKey();
+    const todayAnswered = this.plugin.data.progress.daily[todayKey]?.answered ?? 0;
+    const mistakesLeft = getMistakeCount(pack, this.plugin.data.progress);
+    const focusTopic = pack.topics.find(
+      (t) => t.id === this.plugin.data.dailyFocus?.topicId
+    );
+
+    const card = this.stageEl.createDiv({ cls: "mgt-card mgt-empty-state" });
+    const iconEl = card.createDiv({ cls: "mgt-done-icon" });
+    setIcon(iconEl, "check");
+
+    card.createDiv({ cls: "mgt-empty-title", text: "Готово на сегодня" });
+    card.createDiv({
+      cls: "mgt-empty-sub",
+      text: focusTopic
+        ? `${todayAnswered} упр. · ${focusTopic.title}`
+        : `${todayAnswered} упр. сегодня`
     });
+
+    const actions = card.createDiv({ cls: "mgt-summary-actions" });
+    const extraBtn = actions.createEl("button", {
+      cls: "mgt-secondary-btn",
+      text: "Ещё сет"
+    });
+    extraBtn.type = "button";
+    extraBtn.addEventListener("click", () =>
+      this.startSession("focus", undefined, true)
+    );
+
+    if (mistakesLeft > 0) {
+      const reviewBtn = actions.createEl("button", {
+        cls: "mgt-secondary-btn",
+        text: `Ошибки (${mistakesLeft})`
+      });
+      reviewBtn.type = "button";
+      reviewBtn.addEventListener("click", () => this.startSession("mistakes"));
+    }
   }
 
   private renderSummary(): void {
@@ -335,27 +461,61 @@ export class GrammarTrainerView extends ItemView {
     const mistakesLeft = getMistakeCount(pack, this.plugin.data.progress);
 
     const card = this.stageEl.createDiv({ cls: "mgt-card mgt-empty-state" });
+
+    if (this.mode === "focus") {
+      const iconEl = card.createDiv({ cls: "mgt-done-icon" });
+      setIcon(iconEl, "check");
+      card.createDiv({
+        cls: "mgt-empty-title",
+        text: this.isBonusSession ? "Сет завершён" : "Готово на сегодня"
+      });
+      card.createDiv({
+        cls: "mgt-empty-sub",
+        text: `${this.sessionCorrect} / ${this.queue.length} · ${accuracy}%`
+      });
+
+      const actions = card.createDiv({ cls: "mgt-summary-actions" });
+      const nextTopicBtn = actions.createEl("button", {
+        cls: "mgt-secondary-btn",
+        text: "Ещё сет"
+      });
+      nextTopicBtn.type = "button";
+      nextTopicBtn.addEventListener("click", () =>
+        this.startSession("focus", undefined, true)
+      );
+
+      if (mistakesLeft > 0) {
+        const reviewBtn = actions.createEl("button", {
+          cls: "mgt-secondary-btn",
+          text: `Ошибки (${mistakesLeft})`
+        });
+        reviewBtn.type = "button";
+        reviewBtn.addEventListener("click", () => this.startSession("mistakes"));
+      }
+      return;
+    }
+
     card.createDiv({
       cls: "mgt-summary-score",
       text: `${this.sessionCorrect} / ${this.queue.length}`
     });
     card.createDiv({
       cls: "mgt-empty-sub",
-      text: `Точность сессии ${accuracy}% · Общее владение ${overall}%`
+      text: `Точность ${accuracy}% · Владение ${overall}%`
     });
 
     const actions = card.createDiv({ cls: "mgt-summary-actions" });
     const againBtn = actions.createEl("button", {
-      cls: "mgt-primary-btn",
-      text: "Новая умная сессия"
+      cls: "mgt-secondary-btn",
+      text: "Фокус дня"
     });
     againBtn.type = "button";
-    againBtn.addEventListener("click", () => this.startSession("smart"));
+    againBtn.addEventListener("click", () => this.startSession("focus"));
 
     if (mistakesLeft > 0) {
       const reviewBtn = actions.createEl("button", {
         cls: "mgt-secondary-btn",
-        text: `Разобрать ошибки (${mistakesLeft})`
+        text: `Ошибки (${mistakesLeft})`
       });
       reviewBtn.type = "button";
       reviewBtn.addEventListener("click", () => this.startSession("mistakes"));

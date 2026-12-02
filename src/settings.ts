@@ -59,8 +59,22 @@ export class GrammarTrainerSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
-      .setName("Длина сессии")
-      .setDesc("Количество упражнений в одной умной сессии.")
+      .setName("Цель дня (Фокус)")
+      .setDesc("Количество упражнений в дневном сете одной темы.")
+      .addSlider((slider) =>
+        slider
+          .setLimits(3, 12, 1)
+          .setValue(this.plugin.data.settings.dailyGoal)
+          .setDynamicTooltip()
+          .onChange(async (value) => {
+            this.plugin.data.settings.dailyGoal = value;
+            await this.plugin.savePluginData();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Длина сессии по теме")
+      .setDesc("Количество упражнений при запуске темы из карты или разбора ошибок.")
       .addSlider((slider) =>
         slider
           .setLimits(5, 30, 1)

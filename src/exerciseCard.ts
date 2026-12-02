@@ -1,5 +1,6 @@
+import { setIcon } from "obsidian";
 import { checkExerciseAnswer } from "./engine";
-import { GrammarExercise, GrammarTopic } from "./types";
+import { GrammarExercise, GrammarRule, GrammarTopic } from "./types";
 
 export interface ExerciseCardCallbacks {
   onAnswered: (isCorrect: boolean) => void;
@@ -20,24 +21,55 @@ export function renderExerciseCard(
   container: HTMLElement,
   exercise: GrammarExercise,
   topic: GrammarTopic | undefined,
-  callbacks: ExerciseCardCallbacks
+  callbacks: ExerciseCardCallbacks,
+  rule?: GrammarRule
 ): void {
   container.empty();
   const card = container.createDiv({ cls: "mgt-card mgt-exercise-card" });
 
+  const hasQuickRule = Boolean(rule && (rule.formula || rule.pitfall));
   const meta = card.createEl("button", {
     cls: "mgt-meta-line mgt-meta-btn",
-    attr: { title: "Открыть правило по этой теме" }
+    attr: { title: hasQuickRule ? "Шпаргалка (H)" : "Правило" }
   });
   meta.type = "button";
   if (topic) {
     meta.createSpan({ cls: "mgt-level-pill", text: topic.level });
     meta.createSpan({ cls: "mgt-topic-label", text: topic.title });
   } else {
-    meta.setText(exercise.topicId);
+    meta.createSpan({ cls: "mgt-topic-label", text: exercise.topicId });
   }
+
+  let inlineRuleEl: HTMLElement | null = null;
+  if (hasQuickRule && rule) {
+    const chevron = meta.createSpan({ cls: "mgt-meta-chevron" });
+    setIcon(chevron, "chevron-down");
+
+    inlineRuleEl = card.createDiv({ cls: "mgt-inline-rule is-hidden" });
+    if (rule.formula) {
+      inlineRuleEl.createDiv({ cls: "mgt-inline-formula", text: rule.formula });
+    }
+    if (rule.pitfall) {
+      inlineRuleEl.createDiv({ cls: "mgt-inline-pitfall", text: rule.pitfall });
+    }
+    const moreBtn = inlineRuleEl.createEl("button", {
+      cls: "mgt-inline-more",
+      text: "Подробнее"
+    });
+    moreBtn.type = "button";
+    moreBtn.addEventListener("click", () => {
+      callbacks.onOpenRule?.(exercise.topicId);
+    });
+  }
+
   meta.addEventListener("click", () => {
-    callbacks.onOpenRule?.(exercise.topicId);
+    if (inlineRuleEl) {
+      const opening = inlineRuleEl.hasClass("is-hidden");
+      inlineRuleEl.toggleClass("is-hidden", !opening);
+      meta.toggleClass("is-open", opening);
+    } else {
+      callbacks.onOpenRule?.(exercise.topicId);
+    }
   });
 
   let answered = false;
@@ -137,7 +169,7 @@ function renderErrorSpotting(
 ): void {
   const hintEl = card.createDiv({
     cls: "mgt-hint-line",
-    text: "Нажмите на слово с грамматической ошибкой"
+    text: "Найди ошибку"
   });
   card.insertBefore(hintEl, beforeEl);
 
@@ -153,7 +185,7 @@ function renderErrorSpotting(
 
   if (errorLocated) {
     optionsWrap.removeClass("is-hidden");
-    hintEl.setText("Выберите правильную замену");
+    hintEl.setText("Выбери замену");
   }
 
   words.forEach((word, idx) => {
@@ -168,7 +200,7 @@ function renderErrorSpotting(
       if (idx === targetIdx) {
         errorLocated = true;
         wordBtn.addClass("is-located");
-        hintEl.setText("Выберите правильную замену");
+        hintEl.setText("Выбери замену");
         optionsWrap.removeClass("is-hidden");
       } else {
         wordBtn.addClass("is-miss");
@@ -255,7 +287,7 @@ function renderTransform(
     if (selectedIndices.length === 0) {
       tray.createSpan({
         cls: "mgt-tray-placeholder",
-        text: "Нажимайте на слова ниже, чтобы собрать предложение"
+        text: "Собери фразу"
       });
     } else {
       selectedIndices.forEach((tokenIdx, pos) => {
@@ -328,7 +360,7 @@ function renderInput(
   if (exercise.hint) {
     const hintEl = card.createDiv({
       cls: "mgt-hint-line",
-      text: `Подсказка: ${exercise.hint}`
+      text: exercise.hint
     });
     card.insertBefore(hintEl, beforeEl);
   }
@@ -372,7 +404,12 @@ function renderInput(
     }
   });
 
-  window.requestAnimationFrame(() => input.focus());
+  const isTouchDevice =
+    document.body.classList.contains("is-mobile") ||
+    document.body.classList.contains("is-tablet");
+  if (!isTouchDevice) {
+    window.requestAnimationFrame(() => input.focus());
+  }
 }
 
 function renderFeedback(
@@ -417,4 +454,8 @@ function renderFeedback(
   });
   nextBtn.type = "button";
   nextBtn.addEventListener("click", onNext);
+
+  window.requestAnimationFrame(() => {
+    box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
 }

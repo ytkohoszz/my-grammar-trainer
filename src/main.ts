@@ -68,7 +68,9 @@ export default class GrammarTrainerPlugin extends Plugin {
     this.registerObsidianProtocolHandler("grammar-trainer", (params) => {
       const rawMode = params.mode;
       const mode: SessionMode =
-        rawMode === "mistakes" || rawMode === "topic" ? rawMode : "smart";
+        rawMode === "mistakes" || rawMode === "topic" || rawMode === "smart"
+          ? rawMode
+          : "focus";
       const topicId = params.topicId || undefined;
       void this.openTrainer(mode, topicId);
     });
@@ -80,7 +82,7 @@ export default class GrammarTrainerPlugin extends Plugin {
     // Leaves are automatically cleaned up by Obsidian when unloading.
   }
 
-  async openTrainer(mode: SessionMode = "smart", topicId?: string): Promise<void> {
+  async openTrainer(mode: SessionMode = "focus", topicId?: string): Promise<void> {
     await this.activateView(mode, topicId);
   }
 
@@ -277,6 +279,7 @@ export default class GrammarTrainerPlugin extends Plugin {
       },
       cachedPack: raw?.cachedPack ?? null,
       cachedRules: raw?.cachedRules ?? null,
+      dailyFocus: raw?.dailyFocus ?? null,
       progress: {
         topics: raw?.progress?.topics ?? {},
         exercises: raw?.progress?.exercises ?? {},

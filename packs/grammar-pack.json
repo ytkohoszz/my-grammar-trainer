@@ -13886,13 +13886,13 @@
       "type": "cloze",
       "prompt": "___ of the two solutions passes all unit tests.",
       "options": [
+        "Neither",
         "Both",
-        "Every",
-        "Each of",
-        "All"
+        "All",
+        "Every"
       ],
-      "answer": "Both",
-      "explanation": "Глагол во множественном числе (passes? нет, pass — подожди: passes! Ой, нет, проверяем: 'Both' требует 'pass', а 'Each/Neither/Either' требует 'passes'!)."
+      "answer": "Neither",
+      "explanation": "Для двух вариантов с глаголом в ед. числе (passes) используется Neither или Either (Both требует pass)."
     },
     {
       "id": "det-19",
