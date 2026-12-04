@@ -1,19 +1,26 @@
-import { ItemView, Notice, WorkspaceLeaf, setIcon } from "obsidian";
+import { ItemView, Notice, Platform, WorkspaceLeaf, setIcon } from "obsidian";
 import {
+  ReviewQueueStats,
+  WeakTrap,
   buildSessionQueue,
   getLocalDateKey,
   getMistakeCount,
   getOverallMastery,
+  getReviewQueueStats,
+  getTopWeakTraps,
   pickDailyFocusTopic
 } from "./engine";
 import { renderExerciseCard } from "./exerciseCard";
 import type GrammarTrainerPlugin from "./main";
 import { getActivePack, getActiveRules } from "./packLoader";
+import { renderReviewStatus } from "./reviewStatus";
 import { renderRulesOverlay } from "./rulesView";
 import { renderTopicsMap } from "./topicsMap";
 import { GrammarExercise, GrammarTopic, SessionMode } from "./types";
 
 export const GRAMMAR_VIEW_TYPE = "my-grammar-trainer-view";
+
+const TRAPS_SESSION_LENGTH = 8;
 
 export class GrammarTrainerView extends ItemView {
   private plugin: GrammarTrainerPlugin;
@@ -66,6 +73,9 @@ export class GrammarTrainerView extends ItemView {
     container.addClass("mgt-view-container");
 
     this.rootEl = container.createDiv({ cls: "mgt-root" });
+    if (Platform.isMobile && !Platform.isTablet) {
+      this.rootEl.addClass("is-bottom-nav");
+    }
 
     this.registerDomEvent(window, "keydown", (e: KeyboardEvent) => {
       if (this.app.workspace.getActiveViewOfType(GrammarTrainerView) !== this) {
@@ -167,7 +177,7 @@ export class GrammarTrainerView extends ItemView {
         pack,
         this.plugin.data.progress,
         mode,
-        this.plugin.data.settings.sessionLength,
+        mode === "traps" ? TRAPS_SESSION_LENGTH : this.plugin.data.settings.sessionLength,
         topicId,
         Date.now(),
         bookExercises
@@ -232,6 +242,15 @@ export class GrammarTrainerView extends ItemView {
       if (btn && !btn.closest(".is-hidden")) {
         e.preventDefault();
         btn.click();
+      }
+      return;
+    }
+
+    if (!this.currentAnswered && e.key === "Enter") {
+      const checkBtn = this.stageEl?.querySelector<HTMLButtonElement>(".mgt-check-btn");
+      if (checkBtn && !checkBtn.disabled && !checkBtn.closest(".is-hidden")) {
+        e.preventDefault();
+        checkBtn.click();
       }
       return;
     }
@@ -351,8 +370,10 @@ export class GrammarTrainerView extends ItemView {
         this.selectedTopicId,
         {
           onSelectTopic: (topicId) => this.startSession("topic", topicId),
-          onClose: () => this.toggleMap(false)
-        }
+          onClose: () => this.toggleMap(false),
+          onStartTraps: () => this.startSession("traps")
+        },
+        this.getReviewStatus()
       );
       return;
     }
@@ -381,6 +402,7 @@ export class GrammarTrainerView extends ItemView {
     this.clearCardLifecycle();
     if (!this.stageEl) return;
     this.stageEl.empty();
+    this.stageEl.removeClass("is-exercise");
 
     const { pack } = getActivePack(this.plugin.data);
 
@@ -394,18 +416,22 @@ export class GrammarTrainerView extends ItemView {
       const title =
         this.mode === "mistakes"
           ? "Ошибок нет"
-          : this.mode === "books"
-            ? "Нет цитат"
-            : "Нет упражнений";
+          : this.mode === "traps"
+            ? "Ловушек нет"
+            : this.mode === "books"
+              ? "Нет цитат"
+              : "Нет упражнений";
       const sub =
         this.mode === "mistakes"
           ? "Все ошибки уже отработаны."
-          : this.mode === "books"
-            ? "Проверь путь к файлу цитат в настройках."
-            : "Проверь источник пакета в настройках.";
+          : this.mode === "traps"
+            ? "Повторяющихся ошибок пока нет."
+            : this.mode === "books"
+              ? "Проверь путь к файлу цитат в настройках."
+              : "Проверь источник пакета в настройках.";
       emptyCard.createDiv({ cls: "mgt-empty-title", text: title });
       emptyCard.createDiv({ cls: "mgt-empty-sub", text: sub });
-      if (this.mode === "mistakes" || this.mode === "books") {
+      if (this.mode === "mistakes" || this.mode === "books" || this.mode === "traps") {
         const backBtn = emptyCard.createEl("button", {
           cls: "mgt-secondary-btn mgt-summary-btn",
           text: "К фокусу дня"
@@ -447,6 +473,7 @@ export class GrammarTrainerView extends ItemView {
     const rule = rulesPack.rules.find((r) => r.topicId === exercise.topicId);
 
     const cardHost = this.stageEl.createDiv({ cls: "mgt-card-host" });
+    this.stageEl.addClass("is-exercise");
     this.currentAnswered = false;
 
     this.disposeCard = renderExerciseCard(
@@ -469,8 +496,32 @@ export class GrammarTrainerView extends ItemView {
       },
       {
         rule,
-        autoAdvance: this.plugin.data.settings.autoAdvanceOnCorrect
+        autoAdvance: this.plugin.data.settings.autoAdvanceOnCorrect,
+        tts: {
+          enabled: this.plugin.data.settings.enableTts ?? true,
+          autoSpeak: this.plugin.data.settings.autoSpeakOnAnswer ?? false
+        }
       }
+    );
+  }
+
+  private getReviewStatus(): { review: ReviewQueueStats; traps: WeakTrap[] } {
+    const { pack } = getActivePack(this.plugin.data);
+    const books = this.plugin.getCachedBookExercises();
+    const progress = this.plugin.data.progress;
+    return {
+      review: getReviewQueueStats(pack, progress, books),
+      traps: getTopWeakTraps(pack, progress, 3, books)
+    };
+  }
+
+  private appendReviewStatus(card: HTMLElement): void {
+    const status = this.getReviewStatus();
+    renderReviewStatus(
+      card,
+      status.review,
+      this.mode === "traps" ? [] : status.traps,
+      () => this.startSession("traps")
     );
   }
 
@@ -532,6 +583,7 @@ export class GrammarTrainerView extends ItemView {
         : `${todayAnswered} упр. сегодня`
     });
 
+    this.appendReviewStatus(card);
     const actions = card.createDiv({ cls: "mgt-summary-actions" });
     const extraBtn = actions.createEl("button", {
       cls: "mgt-secondary-btn",
@@ -574,6 +626,7 @@ export class GrammarTrainerView extends ItemView {
         text: `${this.sessionCorrect} / ${this.queue.length} · ${accuracy}%`
       });
 
+      this.appendReviewStatus(card);
       const actions = card.createDiv({ cls: "mgt-summary-actions" });
       const moreBooksBtn = actions.createEl("button", {
         cls: "mgt-secondary-btn",
@@ -603,6 +656,7 @@ export class GrammarTrainerView extends ItemView {
         text: `${this.sessionCorrect} / ${this.queue.length} · ${accuracy}%`
       });
 
+      this.appendReviewStatus(card);
       const actions = card.createDiv({ cls: "mgt-summary-actions" });
       const nextTopicBtn = actions.createEl("button", {
         cls: "mgt-secondary-btn",
@@ -633,6 +687,7 @@ export class GrammarTrainerView extends ItemView {
       text: `Точность ${accuracy}% · Владение ${overall}%`
     });
 
+    this.appendReviewStatus(card);
     const actions = card.createDiv({ cls: "mgt-summary-actions" });
     const againBtn = actions.createEl("button", {
       cls: "mgt-secondary-btn",

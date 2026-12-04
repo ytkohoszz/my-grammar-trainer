@@ -1,12 +1,12 @@
 import { strFromU8, unzipSync } from "fflate";
 import { App, TFile, normalizePath } from "obsidian";
-import { extractExerciseFromSentence, splitIntoSentencesWithContext } from "./patternExtractor";
+import { extractExercisesFromSentence, splitIntoSentencesWithContext } from "./patternExtractor";
 import { GrammarExercise } from "./types";
 
 const CACHE_PATH = "_system/grammar-books-cache.json";
 const CACHE_VERSION = 1;
 // Bump when extraction output changes so stale books are re-parsed without dropping the old cache
-const EXTRACTOR_VERSION = 2;
+const EXTRACTOR_VERSION = 3;
 const MAX_EPUB_BYTES = 40 * 1024 * 1024;
 const MAX_EXERCISES_PER_BOOK = 40;
 const MAX_PER_TOPIC_PER_BOOK = 4;
@@ -371,21 +371,27 @@ async function extractExercisesFromEpub(
         if (result.length >= MAX_EXERCISES_PER_BOOK || chapterPicked >= perChapterCap) {
           break;
         }
-        const ex = extractExerciseFromSentence(unit.sentence, candidate.title, {
+        const exercises = extractExercisesFromSentence(unit.sentence, candidate.title, {
           contextBefore: unit.contextBefore,
           contextAfter: unit.contextAfter,
           sourceBookPath: candidate.epubFile.path,
           origin: "epub"
         });
-        if (!ex || seenIds.has(ex.id)) continue;
 
-        const usedForTopic = topicCounts.get(ex.topicId) ?? 0;
-        if (usedForTopic >= MAX_PER_TOPIC_PER_BOOK) continue;
+        for (const ex of exercises) {
+          if (result.length >= MAX_EXERCISES_PER_BOOK || chapterPicked >= perChapterCap) {
+            break;
+          }
+          if (seenIds.has(ex.id)) continue;
 
-        seenIds.add(ex.id);
-        topicCounts.set(ex.topicId, usedForTopic + 1);
-        result.push(ex);
-        chapterPicked++;
+          const usedForTopic = topicCounts.get(ex.topicId) ?? 0;
+          if (usedForTopic >= MAX_PER_TOPIC_PER_BOOK) continue;
+
+          seenIds.add(ex.id);
+          topicCounts.set(ex.topicId, usedForTopic + 1);
+          result.push(ex);
+          chapterPicked++;
+        }
       }
     }
   }

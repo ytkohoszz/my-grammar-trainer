@@ -1,10 +1,12 @@
 import { Notice, Plugin, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
+import { AiPackStatus, loadAiBookExercises } from "./aiBookPack";
 import { openBookSource } from "./bookLinks";
 import {
   getLocalDateKey,
   getMistakeCount,
   getOverallMastery,
   getWeakestTopics,
+  migrateProgressSrs,
   recordExerciseAnswer,
   setExerciseMuted
 } from "./engine";
@@ -20,6 +22,7 @@ import {
   syncEpubExercises
 } from "./epubExtractor";
 import { GrammarTrainerSettingTab } from "./settings";
+import { stopSpeech } from "./tts";
 import { loadQuoteExercises } from "./vaultQuotes";
 import {
   DEFAULT_PLUGIN_DATA,
@@ -51,6 +54,8 @@ export default class GrammarTrainerPlugin extends Plugin {
   data: PluginData = { ...DEFAULT_PLUGIN_DATA };
   private dailySyncQueue: Promise<void> = Promise.resolve();
   private quoteExercisesCache: GrammarExercise[] = [];
+  private aiExercisesCache: GrammarExercise[] = [];
+  private aiPackStatus: AiPackStatus = { exists: false, count: 0, updatedAt: "" };
   private epubExercisesCache: GrammarExercise[] = [];
   private bookExercisesCache: GrammarExercise[] = [];
   private epubSyncTimer: number | null = null;
@@ -83,6 +88,7 @@ export default class GrammarTrainerPlugin extends Plugin {
         rawMode === "mistakes" ||
         rawMode === "topic" ||
         rawMode === "smart" ||
+        rawMode === "traps" ||
         rawMode === "books"
           ? rawMode
           : "focus";
@@ -110,7 +116,13 @@ export default class GrammarTrainerPlugin extends Plugin {
     const merged: GrammarExercise[] = [];
     const seen = new Set<string>();
 
-    // Hand-picked quotes always take precedence over auto-extracted EPUB lines
+    // Priority: AI-generated deep exercises, then hand-picked quotes, then auto-extracted EPUB lines
+    for (const ex of this.aiExercisesCache) {
+      if (!seen.has(ex.id)) {
+        seen.add(ex.id);
+        merged.push(ex);
+      }
+    }
     for (const ex of this.quoteExercisesCache) {
       if (!seen.has(ex.id)) {
         seen.add(ex.id);
@@ -131,6 +143,17 @@ export default class GrammarTrainerPlugin extends Plugin {
   }
 
   async loadBookExercises(): Promise<GrammarExercise[]> {
+    try {
+      const topicIds = new Set(getActivePack(this.data).pack.topics.map((t) => t.id));
+      const ai = await loadAiBookExercises(this.app, topicIds);
+      this.aiExercisesCache = ai.exercises;
+      this.aiPackStatus = ai.status;
+    } catch (err) {
+      console.error("[my-grammar-trainer] Failed to read AI book pack:", err);
+      this.aiExercisesCache = [];
+      this.aiPackStatus = { exists: false, count: 0, updatedAt: "" };
+    }
+
     try {
       this.quoteExercisesCache = await loadQuoteExercises(
         this.app,
@@ -178,6 +201,10 @@ export default class GrammarTrainerPlugin extends Plugin {
     return this.bookExercisesCache;
   }
 
+  getAiPackStatus(): AiPackStatus {
+    return this.aiPackStatus;
+  }
+
   getBookSourcesStats(): { quotes: number; epub: number } {
     return {
       quotes: this.quoteExercisesCache.length,
@@ -188,6 +215,7 @@ export default class GrammarTrainerPlugin extends Plugin {
   }
 
   onunload(): void {
+    stopSpeech();
     if (this.epubSyncTimer !== null) {
       window.clearTimeout(this.epubSyncTimer);
       this.epubSyncTimer = null;
@@ -420,6 +448,10 @@ export default class GrammarTrainerPlugin extends Plugin {
     const mode = this.data.settings.bookPriorityMode;
     if (mode !== "books-first" && mode !== "books-only" && mode !== "balanced") {
       this.data.settings.bookPriorityMode = "books-first";
+    }
+
+    if (migrateProgressSrs(this.data.progress)) {
+      await this.savePluginData();
     }
   }
 

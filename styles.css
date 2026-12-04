@@ -748,6 +748,143 @@ button.mgt-token-chip.is-used {
   cursor: default;
 }
 
+/* --- Task-style prompt (chunks / nuance) --- */
+.mgt-prompt.is-task {
+  font-size: 16px;
+  font-weight: 560;
+  margin-bottom: 14px;
+}
+
+/* --- Chunk Assembly --- */
+.mgt-chunk-tray {
+  min-height: 84px;
+  align-content: flex-start;
+}
+
+.mgt-chunk-bank {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+button.mgt-chunk-chip {
+  appearance: none;
+  height: auto;
+  min-height: 44px;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 14px;
+  -electron-corner-smoothing: 60%;
+  background: var(--mgt-surface-bg);
+  color: var(--text-normal);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow:
+    0 0 0 0.5px var(--mgt-hairline),
+    var(--mgt-shadow-sm);
+  transition: transform 90ms ease, box-shadow 140ms ease, opacity 140ms ease, background-color 140ms ease;
+}
+
+button.mgt-chunk-chip:active {
+  transform: scale(0.96);
+}
+
+button.mgt-chunk-chip.is-placed {
+  box-shadow: 0 0 0 0.75px var(--interactive-accent);
+  background: color-mix(in oklch, var(--interactive-accent) 12%, var(--mgt-surface-bg));
+}
+
+button.mgt-chunk-chip.is-used {
+  opacity: 0.24;
+  box-shadow: 0 0 0 0.5px var(--mgt-hairline);
+}
+
+button.mgt-chunk-chip.is-ok {
+  box-shadow: 0 0 0 1px var(--mgt-ok);
+  background: color-mix(in oklch, var(--mgt-ok) 14%, var(--mgt-surface-bg));
+}
+
+button.mgt-chunk-chip.is-bad {
+  box-shadow: 0 0 0 1px var(--mgt-err);
+  background: color-mix(in oklch, var(--mgt-err) 14%, var(--mgt-surface-bg));
+}
+
+.mgt-context.is-after.is-detached {
+  margin-top: 0;
+  margin-bottom: 14px;
+}
+
+@media (hover: hover) {
+  button.mgt-chunk-chip:not(.is-ok):not(.is-bad):hover {
+    box-shadow: 0 0 0 0.75px var(--interactive-accent);
+  }
+}
+
+/* --- Nuance of Meaning --- */
+.mgt-nuance-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.mgt-nuance-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  -electron-corner-smoothing: 60%;
+  background: var(--mgt-surface-bg);
+  box-shadow: 0 0 0 0.5px var(--mgt-hairline);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: -0.012em;
+  color: var(--text-normal);
+}
+
+.mgt-nuance-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  border-radius: 7px;
+  -electron-corner-smoothing: 60%;
+  background: var(--mgt-island-bg);
+  box-shadow: 0 0 0 0.5px var(--mgt-hairline);
+  font-size: 11px;
+  font-weight: 680;
+  color: var(--text-muted);
+}
+
+.mgt-nuance-diff {
+  padding: 0 4px;
+  margin: 0 -1px;
+  border-radius: 6px;
+  background: color-mix(in oklch, var(--interactive-accent) 16%, transparent);
+  box-shadow: inset 0 -1.5px 0 var(--interactive-accent);
+}
+
+.mgt-options-grid.is-stacked {
+  grid-template-columns: 1fr;
+}
+
+button.mgt-nuance-option {
+  min-height: 52px;
+  font-size: 15px;
+}
+
 /* --- Input Field (16px floor prevents iOS zoom on focus) --- */
 .mgt-input-row {
   display: flex;
@@ -1013,6 +1150,114 @@ button.mgt-secondary-btn {
     inset 0 0.5px 0 var(--mgt-inset-top);
   overflow: hidden;
   animation: mgtSlideUp 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* --- Review queue status & traps chip --- */
+.mgt-review-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  max-width: 100%;
+}
+
+.mgt-review-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.mgt-review-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.mgt-review-icon svg,
+.mgt-trap-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.8;
+}
+
+button.mgt-trap-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 999px;
+  background: var(--mgt-surface-bg);
+  box-shadow: 0 0 0 0.5px var(--mgt-hairline-strong);
+  color: var(--text-normal);
+  font-size: 13px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 90ms ease, box-shadow 140ms ease;
+}
+
+button.mgt-trap-chip:active {
+  transform: scale(0.97);
+}
+
+.mgt-trap-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--interactive-accent);
+}
+
+.mgt-trap-label {
+  flex-shrink: 0;
+  font-weight: 580;
+  white-space: nowrap;
+}
+
+.mgt-trap-names {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.mgt-map-status {
+  padding: 0 18px 14px;
+  box-shadow: inset 0 -0.5px 0 var(--mgt-hairline);
+}
+
+.mgt-map-status .mgt-review-status {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 0;
+  padding-top: 14px;
+}
+
+@media (hover: hover) {
+  button.mgt-trap-chip:hover {
+    box-shadow: 0 0 0 0.75px var(--interactive-accent);
+  }
+}
+
+body.is-mobile button.mgt-trap-chip,
+body.is-tablet button.mgt-trap-chip {
+  min-height: 44px;
+}
+
+@media (pointer: coarse) {
+  button.mgt-trap-chip {
+    min-height: 44px;
+  }
 }
 
 .mgt-map-filters {
@@ -1597,5 +1842,126 @@ body.is-tablet .mgt-notice-undo {
 
   .mgt-map-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* --- Speech button in feedback --- */
+button.mgt-speak-btn {
+  appearance: none;
+  order: 3;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+button.mgt-speak-btn svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.8;
+}
+
+@media (hover: hover) {
+  button.mgt-speak-btn:hover {
+    color: var(--text-normal);
+    background: color-mix(in oklch, var(--background-modifier-hover) 60%, transparent);
+  }
+}
+
+body.is-mobile button.mgt-speak-btn,
+body.is-tablet button.mgt-speak-btn {
+  width: 44px;
+  height: 44px;
+  margin: -10px -8px -10px auto;
+}
+
+@media (pointer: coarse) {
+  button.mgt-speak-btn {
+    width: 44px;
+    height: 44px;
+    margin: -10px -8px -10px auto;
+  }
+}
+
+/* --- One-thumb layout: phones only (iPadOS and Desktop keep the top island) --- */
+@media (max-width: 520px) {
+  .mgt-root.is-bottom-nav .mgt-topbar {
+    order: 2;
+    padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .mgt-root.is-bottom-nav .mgt-island-bar {
+    width: 100%;
+    justify-content: space-between;
+    overflow-x: visible;
+  }
+
+  .mgt-root.is-bottom-nav button.mgt-island-btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding: 8px 6px;
+  }
+
+  .mgt-root.is-bottom-nav button.mgt-island-btn.mgt-icon-btn {
+    flex: 0 0 44px;
+    min-width: 44px;
+    padding: 8px 0;
+  }
+
+  .mgt-root.is-bottom-nav .mgt-workspace {
+    padding-bottom: 12px;
+  }
+
+  /* Card fills the stage so the answer zone and "Next" stay anchored to the bottom */
+  .mgt-stage.is-exercise {
+    flex: 1 0 auto;
+    margin: 0;
+  }
+
+  .mgt-stage.is-exercise .mgt-card-host {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mgt-stage.is-exercise .mgt-exercise-card {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mgt-exercise-card .mgt-zone-start {
+    margin-top: auto;
+  }
+
+  .mgt-exercise-card .mgt-feedback {
+    overflow: hidden;
+    overflow: clip;
+  }
+
+  .mgt-exercise-card .mgt-feedback-actions {
+    position: sticky;
+    bottom: 0;
+    margin-top: 8px;
+    padding-top: 6px;
+    background: inherit;
+  }
+
+  .mgt-exercise-card button.mgt-next-btn {
+    min-height: 52px;
+    font-size: 15px;
   }
 }

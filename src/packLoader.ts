@@ -1,4 +1,5 @@
 import { requestUrl } from "obsidian";
+import { NUANCE_EXERCISES } from "./nuancePack";
 import { PROOFREAD_EXERCISES } from "./proofreadPack";
 import { STARTER_PACK } from "./starterPack";
 import { STARTER_RULES } from "./starterRules";
@@ -33,7 +34,9 @@ const VALID_TYPES: ReadonlySet<string> = new Set<ExerciseType>([
   "error",
   "transform",
   "input",
-  "proofread"
+  "proofread",
+  "chunks",
+  "nuance"
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -95,6 +98,15 @@ function parseProofreadFixes(raw: unknown): ProofreadFix[] | undefined {
   return fixes.length > 0 ? fixes : undefined;
 }
 
+function parsePair(raw: unknown): [string, string] | undefined {
+  if (!Array.isArray(raw) || raw.length !== 2) return undefined;
+  const [a, b] = raw as unknown[];
+  if (typeof a !== "string" || typeof b !== "string") return undefined;
+  const first = a.trim();
+  const second = b.trim();
+  return first && second ? [first, second] : undefined;
+}
+
 function parseExercise(
   raw: unknown,
   index: number,
@@ -118,14 +130,26 @@ function parseExercise(
     throw new Error(`Proofread exercise ${index} must contain non-empty 'fixes'`);
   }
 
+  const chunks = parseStringArray(raw.chunks);
+  if (type === "chunks" && (!chunks || chunks.length < 3)) {
+    throw new Error(`Chunks exercise ${index} must contain at least 3 'chunks'`);
+  }
+  const pair = parsePair(raw.pair);
+  const options = parseStringArray(raw.options);
+  if (type === "nuance" && (!pair || !options || options.length < 2)) {
+    throw new Error(`Nuance exercise ${index} must contain 'pair' and 2-3 'options'`);
+  }
+
   const answer =
     typeof raw.answer === "string"
       ? raw.answer.trim()
-      : fixes
-        ? fixes.map((f) => f.answer).join(" / ")
-        : (() => {
-            throw new Error(`Invalid answer in exercises[${index}]`);
-          })();
+      : type === "chunks" && chunks
+        ? chunks.join(" ")
+        : fixes
+          ? fixes.map((f) => f.answer).join(" / ")
+          : (() => {
+              throw new Error(`Invalid answer in exercises[${index}]`);
+            })();
 
   const explanation =
     typeof raw.explanation === "string" && raw.explanation.trim().length > 0
@@ -145,13 +169,15 @@ function parseExercise(
     type: type as ExerciseType,
     prompt: asNonEmptyString(raw.prompt, `exercises[${index}].prompt`),
     hint: typeof raw.hint === "string" ? raw.hint.trim() : undefined,
-    options: parseStringArray(raw.options),
+    options,
     tokens: parseStringArray(raw.tokens),
     errorWordIndex:
       typeof raw.errorWordIndex === "number" && Number.isInteger(raw.errorWordIndex)
         ? raw.errorWordIndex
         : undefined,
     fixes,
+    chunks,
+    pair,
     answer,
     acceptedAnswers: parseStringArray(raw.acceptedAnswers),
     explanation
@@ -273,13 +299,13 @@ export async function fetchAndCacheRulesPack(url: string): Promise<CachedRulesPa
   };
 }
 
-function withBuiltInProofread(basePack: GrammarPack): GrammarPack {
+function withBuiltInExercises(basePack: GrammarPack): GrammarPack {
   const cached = mergedPackCache.get(basePack);
   if (cached) return cached;
 
   const topicIds = new Set(basePack.topics.map((t) => t.id));
   const existingIds = new Set(basePack.exercises.map((e) => e.id));
-  const extra = PROOFREAD_EXERCISES.filter(
+  const extra = [...PROOFREAD_EXERCISES, ...NUANCE_EXERCISES].filter(
     (ex) => topicIds.has(ex.topicId) && !existingIds.has(ex.id)
   );
 
@@ -299,13 +325,13 @@ export function getActivePack(data: PluginData): {
 } {
   if (data.cachedPack) {
     return {
-      pack: withBuiltInProofread(data.cachedPack.pack),
+      pack: withBuiltInExercises(data.cachedPack.pack),
       isRemote: true,
       fetchedAt: data.cachedPack.fetchedAt
     };
   }
   return {
-    pack: withBuiltInProofread(STARTER_PACK),
+    pack: withBuiltInExercises(STARTER_PACK),
     isRemote: false,
     fetchedAt: null
   };

@@ -1,6 +1,13 @@
 export type CefrLevel = "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
 
-export type ExerciseType = "cloze" | "error" | "transform" | "input" | "proofread";
+export type ExerciseType =
+  | "cloze"
+  | "error"
+  | "transform"
+  | "input"
+  | "proofread"
+  | "chunks"
+  | "nuance";
 
 export type ExerciseOrigin = "pack" | "quote" | "epub" | "ai-book";
 
@@ -31,6 +38,8 @@ export interface GrammarExercise {
   tokens?: string[];
   errorWordIndex?: number;
   fixes?: ProofreadFix[];
+  chunks?: string[];
+  pair?: [string, string];
   answer: string;
   acceptedAnswers?: string[];
   explanation: string;
@@ -79,7 +88,7 @@ export interface CachedRulesPack {
   pack: RulesPack;
 }
 
-export type SessionMode = "focus" | "books" | "smart" | "mistakes" | "topic";
+export type SessionMode = "focus" | "books" | "smart" | "mistakes" | "topic" | "traps";
 
 export interface DailyFocusState {
   date: string;
@@ -113,6 +122,9 @@ export interface TopicStats {
   streak: number;
   mastery: number;
   lastPracticedAt: number;
+  intervalDays?: number;
+  nextDueAt?: number;
+  lapseCount?: number;
 }
 
 export interface ExerciseStats {
@@ -121,6 +133,9 @@ export interface ExerciseStats {
   lastResult: boolean;
   lastAttemptAt: number;
   needsReview: boolean;
+  intervalDays?: number;
+  nextDueAt?: number;
+  lapseCount?: number;
 }
 
 export interface DailyActivity {
@@ -152,6 +167,8 @@ export interface GrammarTrainerSettings {
   dailyGoal: number;
   sessionLength: number;
   bookPriorityMode?: BookPriorityMode;
+  enableTts?: boolean;
+  autoSpeakOnAnswer?: boolean;
 }
 
 export const DEFAULT_SETTINGS: GrammarTrainerSettings = {
@@ -163,7 +180,9 @@ export const DEFAULT_SETTINGS: GrammarTrainerSettings = {
   autoAdvanceOnCorrect: false,
   dailyGoal: 6,
   sessionLength: 12,
-  bookPriorityMode: "books-first"
+  bookPriorityMode: "books-first",
+  enableTts: true,
+  autoSpeakOnAnswer: false
 };
 
 export interface PluginData {

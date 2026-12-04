@@ -1,9 +1,16 @@
-import { computeEffectiveMastery } from "./engine";
+import { ReviewQueueStats, WeakTrap, computeEffectiveMastery } from "./engine";
+import { renderReviewStatus } from "./reviewStatus";
 import { CefrLevel, GrammarPack, GrammarProgress, GrammarTopic } from "./types";
 
 export interface TopicsMapCallbacks {
   onSelectTopic: (topicId: string) => void;
   onClose: () => void;
+  onStartTraps?: () => void;
+}
+
+export interface TopicsMapStatus {
+  review: ReviewQueueStats;
+  traps: WeakTrap[];
 }
 
 type MapFilter = "all" | "weak" | CefrLevel;
@@ -13,11 +20,23 @@ export function renderTopicsMap(
   pack: GrammarPack,
   progress: GrammarProgress,
   activeTopicId: string | undefined,
-  callbacks: TopicsMapCallbacks
+  callbacks: TopicsMapCallbacks,
+  status?: TopicsMapStatus
 ): void {
   host.empty();
 
   const panel = host.createDiv({ cls: "mgt-map-panel" });
+
+  if (status) {
+    const statusHost = panel.createDiv({ cls: "mgt-map-status" });
+    const rendered = renderReviewStatus(
+      statusHost,
+      status.review,
+      status.traps,
+      callbacks.onStartTraps
+    );
+    if (!rendered) statusHost.remove();
+  }
 
   const filterBar = panel.createDiv({ cls: "mgt-map-filters" });
   const levelsPresent = Array.from(

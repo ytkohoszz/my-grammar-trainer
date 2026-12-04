@@ -1,5 +1,6 @@
 import { setIcon } from "obsidian";
 import { checkExerciseAnswer, normalizeAnswer } from "./engine";
+import { getSpeechText, isSpeaking, isSpeechSupported, speakEnglish, stopSpeech } from "./tts";
 import { GrammarExercise, GrammarRule, GrammarTopic, ProofreadFix } from "./types";
 
 export interface ExerciseCardCallbacks {
@@ -13,9 +14,10 @@ export interface ExerciseCardCallbacks {
 export interface ExerciseCardOptions {
   rule?: GrammarRule;
   autoAdvance?: boolean;
+  tts?: { enabled: boolean; autoSpeak: boolean };
 }
 
-function shuffleTokens(tokens: string[]): string[] {
+function shuffleTokens<T>(tokens: T[]): T[] {
   const arr = [...tokens];
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -128,7 +130,13 @@ export function renderExerciseCard(
   }
 
   let answered = false;
+  let advanced = false;
+  let goNext: (() => void) | null = null;
   const feedbackSlot = card.createDiv({ cls: "mgt-feedback-slot" });
+
+  const ttsEnabled = Boolean(options.tts?.enabled) && isSpeechSupported();
+  const speechText = ttsEnabled ? getSpeechText(exercise) : null;
+  const autoSpeak = Boolean(speechText && options.tts?.autoSpeak);
 
   const finalize = (isCorrect: boolean, userAnswerDisplay?: string) => {
     if (answered) return;
@@ -136,9 +144,13 @@ export function renderExerciseCard(
     callbacks.onAnswered(isCorrect);
 
     const handleNext = () => {
+      if (advanced) return;
+      advanced = true;
       cancelAutoAdvance();
+      stopSpeech();
       callbacks.onNext();
     };
+    goNext = handleNext;
 
     renderFeedback(
       feedbackSlot,
@@ -146,12 +158,15 @@ export function renderExerciseCard(
       isCorrect,
       userAnswerDisplay,
       handleNext,
-      autoAdvance && isCorrect,
+      autoAdvance && isCorrect && !autoSpeak,
       (timerId) => {
         autoAdvanceTimer = timerId;
       },
-      cancelAutoAdvance
+      cancelAutoAdvance,
+      speechText
     );
+
+    if (autoSpeak && speechText) speakEnglish(speechText);
   };
 
   if (exercise.type === "cloze") {
@@ -162,21 +177,74 @@ export function renderExerciseCard(
     renderProofread(card, feedbackSlot, exercise, () => answered, finalize);
   } else if (exercise.type === "transform") {
     renderTransform(card, feedbackSlot, exercise, () => answered, finalize);
+  } else if (exercise.type === "chunks") {
+    renderChunks(card, feedbackSlot, exercise, () => answered, finalize);
+  } else if (exercise.type === "nuance") {
+    renderNuance(card, feedbackSlot, exercise, () => answered, finalize);
   } else {
     renderInput(card, feedbackSlot, exercise, () => answered, finalize);
   }
 
   if (exercise.contextAfter) {
     const ctxAfter = createDiv({ cls: "mgt-context is-after", text: exercise.contextAfter });
+    const anchor = card.querySelector(".mgt-ctx-anchor");
     const promptEl = card.querySelector(".mgt-prompt");
-    if (promptEl) {
+    if (anchor) {
+      ctxAfter.addClass("is-detached");
+      anchor.after(ctxAfter);
+    } else if (promptEl) {
       promptEl.after(ctxAfter);
     } else {
       card.insertBefore(ctxAfter, feedbackSlot);
     }
   }
 
-  return cancelAutoAdvance;
+  // The answer zone sits at the bottom of the card on narrow screens (see styles.css)
+  card
+    .querySelector<HTMLElement>(".mgt-options-grid, .mgt-token-tray, .mgt-input-row")
+    ?.addClass("mgt-zone-start");
+
+  attachSwipeToNext(card, () => answered, () => goNext?.());
+
+  return () => {
+    cancelAutoAdvance();
+    stopSpeech();
+  };
+}
+
+function attachSwipeToNext(
+  card: HTMLElement,
+  isAnswered: () => boolean,
+  next: () => void
+): void {
+  let start: { x: number; y: number; t: number } | null = null;
+
+  card.addEventListener(
+    "touchstart",
+    (e: TouchEvent) => {
+      if (!isAnswered() || e.touches.length !== 1) {
+        start = null;
+        return;
+      }
+      const touch = e.touches[0];
+      start = { x: touch.clientX, y: touch.clientY, t: Date.now() };
+    },
+    { passive: true }
+  );
+
+  card.addEventListener(
+    "touchend",
+    (e: TouchEvent) => {
+      if (!start || !isAnswered()) return;
+      const touch = e.changedTouches[0];
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      const elapsed = Date.now() - start.t;
+      start = null;
+      if (dx < -64 && Math.abs(dx) > Math.abs(dy) * 1.5 && elapsed < 700) next();
+    },
+    { passive: true }
+  );
 }
 
 function renderCloze(
@@ -436,6 +504,199 @@ function renderProofread(
   });
 }
 
+function renderChunks(
+  card: HTMLElement,
+  beforeEl: HTMLElement,
+  exercise: GrammarExercise,
+  isAnswered: () => boolean,
+  finalize: (isCorrect: boolean, userAnswer?: string) => void
+): void {
+  const chunks = exercise.chunks ?? exercise.answer.split(/\s+/);
+
+  const promptEl = card.createDiv({
+    cls: "mgt-prompt is-task",
+    text: exercise.prompt || "Собери фразу"
+  });
+  card.insertBefore(promptEl, beforeEl);
+
+  if (exercise.hint) {
+    const hintEl = card.createDiv({ cls: "mgt-hint-line is-task-hint", text: exercise.hint });
+    card.insertBefore(hintEl, beforeEl);
+  }
+
+  const tray = card.createDiv({ cls: "mgt-token-tray mgt-chunk-tray mgt-ctx-anchor" });
+  card.insertBefore(tray, beforeEl);
+
+  const bank = card.createDiv({ cls: "mgt-chunk-bank" });
+  card.insertBefore(bank, beforeEl);
+
+  const actions = card.createDiv({ cls: "mgt-actions-row" });
+  card.insertBefore(actions, beforeEl);
+
+  const checkBtn = actions.createEl("button", {
+    cls: "mgt-primary-btn mgt-check-btn",
+    text: "Проверить"
+  });
+  checkBtn.type = "button";
+  checkBtn.disabled = true;
+
+  const indices = chunks.map((_, i) => i);
+  let order = shuffleTokens(indices);
+  for (let attempt = 0; attempt < 6 && chunks.length > 1; attempt++) {
+    if (order.some((value, pos) => value !== pos)) break;
+    order = shuffleTokens(indices);
+  }
+
+  const placed: number[] = [];
+  let checked: boolean[] | null = null;
+
+  const toggle = (chunkIdx: number) => {
+    if (isAnswered()) return;
+    const at = placed.indexOf(chunkIdx);
+    if (at >= 0) placed.splice(at, 1);
+    else placed.push(chunkIdx);
+    sync();
+  };
+
+  const sync = () => {
+    tray.empty();
+    bank.empty();
+
+    if (placed.length === 0) {
+      tray.createSpan({ cls: "mgt-tray-placeholder", text: "Нажимай блоки по порядку" });
+    }
+    placed.forEach((chunkIdx, pos) => {
+      const state = checked ? (checked[pos] ? "is-ok" : "is-bad") : "";
+      const chip = tray.createEl("button", {
+        cls: `mgt-chunk-chip is-placed ${state}`.trim(),
+        text: chunks[chunkIdx]
+      });
+      chip.type = "button";
+      chip.addEventListener("click", () => toggle(chunkIdx));
+    });
+
+    if (!checked) {
+      order.forEach((chunkIdx) => {
+        const used = placed.includes(chunkIdx);
+        const chip = bank.createEl("button", {
+          cls: `mgt-chunk-chip ${used ? "is-used" : ""}`.trim(),
+          text: chunks[chunkIdx]
+        });
+        chip.type = "button";
+        chip.addEventListener("click", () => toggle(chunkIdx));
+      });
+    }
+
+    checkBtn.disabled = placed.length !== chunks.length;
+  };
+
+  sync();
+
+  checkBtn.addEventListener("click", () => {
+    if (isAnswered() || placed.length !== chunks.length) return;
+    const assembled = placed.map((i) => chunks[i]).join(" ");
+    const isCorrect = checkExerciseAnswer(exercise, assembled);
+    checked = placed.map((chunkIdx, pos) => chunks[chunkIdx] === chunks[pos]);
+    tray.addClass(isCorrect ? "is-correct" : "is-wrong");
+    bank.addClass("is-hidden");
+    actions.addClass("is-hidden");
+    sync();
+    finalize(isCorrect, assembled);
+  });
+}
+
+function diffMasks(first: string, second: string): [boolean[], boolean[]] {
+  const norm = (w: string) => w.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, "");
+  const a = first.split(/\s+/).filter(Boolean);
+  const b = second.split(/\s+/).filter(Boolean);
+  const dp: number[][] = Array.from({ length: a.length + 1 }, () =>
+    new Array<number>(b.length + 1).fill(0)
+  );
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      dp[i][j] =
+        norm(a[i]) === norm(b[j])
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  const maskA = new Array<boolean>(a.length).fill(true);
+  const maskB = new Array<boolean>(b.length).fill(true);
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (norm(a[i]) === norm(b[j])) {
+      maskA[i] = false;
+      maskB[j] = false;
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return [maskA, maskB];
+}
+
+function renderNuance(
+  card: HTMLElement,
+  beforeEl: HTMLElement,
+  exercise: GrammarExercise,
+  isAnswered: () => boolean,
+  finalize: (isCorrect: boolean, userAnswer?: string) => void
+): void {
+  const pair = exercise.pair ?? [exercise.prompt, ""];
+  const [maskA, maskB] = diffMasks(pair[0], pair[1]);
+
+  const pairEl = card.createDiv({ cls: "mgt-nuance-pair mgt-ctx-anchor" });
+  card.insertBefore(pairEl, beforeEl);
+
+  [pair[0], pair[1]].forEach((sentence, idx) => {
+    if (!sentence) return;
+    const row = pairEl.createDiv({ cls: "mgt-nuance-line" });
+    row.createSpan({ cls: "mgt-nuance-tag", text: idx === 0 ? "A" : "B" });
+    const textEl = row.createSpan({ cls: "mgt-nuance-text" });
+    const mask = idx === 0 ? maskA : maskB;
+    sentence.split(/\s+/).filter(Boolean).forEach((word, wordIdx) => {
+      if (wordIdx > 0) textEl.appendText(" ");
+      if (mask[wordIdx]) textEl.createSpan({ cls: "mgt-nuance-diff", text: word });
+      else textEl.appendText(word);
+    });
+  });
+
+  const questionEl = card.createDiv({ cls: "mgt-prompt is-task", text: exercise.prompt });
+  card.insertBefore(questionEl, beforeEl);
+
+  const options = exercise.options ?? [];
+  const grid = card.createDiv({ cls: "mgt-options-grid is-stacked" });
+  card.insertBefore(grid, beforeEl);
+
+  options.forEach((opt, idx) => {
+    const btn = grid.createEl("button", {
+      cls: "mgt-option-btn mgt-nuance-option",
+      attr: { "data-shortcut": String(idx + 1) }
+    });
+    btn.type = "button";
+    btn.createSpan({ cls: "mgt-key-hint", text: String(idx + 1) }).setAttr("aria-hidden", "true");
+    btn.createSpan({ text: opt });
+
+    btn.addEventListener("click", () => {
+      if (isAnswered()) return;
+      const isCorrect = checkExerciseAnswer(exercise, opt);
+      btn.addClass(isCorrect ? "is-correct" : "is-wrong");
+      if (!isCorrect) {
+        const buttons = grid.querySelectorAll<HTMLButtonElement>(".mgt-option-btn");
+        buttons.forEach((b, bIdx) => {
+          if (checkExerciseAnswer(exercise, options[bIdx])) b.addClass("is-correct");
+        });
+      }
+      finalize(isCorrect, opt);
+    });
+  });
+}
+
 function renderTransform(
   card: HTMLElement,
   beforeEl: HTMLElement,
@@ -620,7 +881,8 @@ function renderFeedback(
   onNext: () => void,
   shouldAutoAdvance: boolean,
   registerTimer: (id: number) => void,
-  cancelAutoAdvance: () => void
+  cancelAutoAdvance: () => void,
+  speechText: string | null
 ): void {
   slot.empty();
   const box = slot.createDiv({
@@ -634,6 +896,22 @@ function renderFeedback(
     cls: "mgt-feedback-status",
     text: isCorrect ? "Верно" : "Ошибка"
   });
+
+  if (speechText) {
+    const speakBtn = head.createEl("button", {
+      cls: "mgt-speak-btn",
+      attr: { "aria-label": "Прослушать фразу", title: "Прослушать фразу" }
+    });
+    speakBtn.type = "button";
+    setIcon(speakBtn, "volume-2");
+    speakBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      cancelAutoAdvance();
+      box.removeClass("is-auto");
+      if (isSpeaking()) stopSpeech();
+      else speakEnglish(speechText);
+    });
+  }
 
   if (!isCorrect && exercise.type !== "proofread") {
     head.createSpan({

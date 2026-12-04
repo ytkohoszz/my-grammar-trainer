@@ -61,6 +61,28 @@ export class GrammarTrainerSettingTab extends PluginSettingTab {
       );
 
     const bookStats = this.plugin.getBookSourcesStats();
+    const aiStatus = this.plugin.getAiPackStatus();
+    const aiDate = aiStatus.updatedAt ? new Date(aiStatus.updatedAt) : null;
+    const aiDesc = !aiStatus.exists
+      ? "Файл _system/book-grammar-ai.json не найден. Создаётся на ПК командой npm run book-pack."
+      : `Загружено: ${aiStatus.count} упр.${
+          aiDate && !Number.isNaN(aiDate.getTime())
+            ? ` · обновлено ${aiDate.toLocaleDateString("ru-RU")}`
+            : ""
+        }`;
+
+    new Setting(containerEl)
+      .setName("Глубокие упражнения из книг")
+      .setDesc(aiDesc)
+      .addButton((btn) =>
+        btn.setButtonText("Обновить").onClick(async () => {
+          await this.plugin.loadBookExercises();
+          this.plugin.refreshOpenViews();
+          const next = this.plugin.getAiPackStatus();
+          new Notice(next.exists ? `Глубоких упражнений: ${next.count}` : "Файл не найден");
+          this.display();
+        })
+      );
     new Setting(containerEl)
       .setName("Файл цитат из книг")
       .setDesc(
@@ -161,6 +183,33 @@ export class GrammarTrainerSettingTab extends PluginSettingTab {
             await this.plugin.savePluginData();
           })
       );
+
+    new Setting(containerEl)
+      .setName("Озвучка фраз")
+      .setDesc("Кнопка прослушивания правильной фразы после ответа.")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.data.settings.enableTts ?? true)
+          .onChange(async (value) => {
+            this.plugin.data.settings.enableTts = value;
+            await this.plugin.savePluginData();
+            this.display();
+          })
+      );
+
+    if (this.plugin.data.settings.enableTts ?? true) {
+      new Setting(containerEl)
+        .setName("Озвучивать после ответа")
+        .setDesc("Автоматически читать фразу вслух. Удобно в наушниках.")
+        .addToggle((toggle) =>
+          toggle
+            .setValue(this.plugin.data.settings.autoSpeakOnAnswer ?? false)
+            .onChange(async (value) => {
+              this.plugin.data.settings.autoSpeakOnAnswer = value;
+              await this.plugin.savePluginData();
+            })
+        );
+    }
 
     new Setting(containerEl)
       .setName("Цель дня (Фокус)")

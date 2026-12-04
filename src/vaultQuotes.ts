@@ -1,5 +1,5 @@
 import { App, TFile, normalizePath } from "obsidian";
-import { extractExerciseFromSentence, splitIntoSentencesWithContext } from "./patternExtractor";
+import { extractExercisesFromSentence, splitIntoSentencesWithContext } from "./patternExtractor";
 import { GrammarExercise } from "./types";
 
 interface QuotesCache {
@@ -114,16 +114,18 @@ export async function loadQuoteExercises(
 
     const units = splitIntoSentencesWithContext(quoteRaw);
     for (const unit of units) {
-      const ex = extractExerciseFromSentence(unit.sentence, bookTitle, {
+      const extracted = extractExercisesFromSentence(unit.sentence, bookTitle, {
         contextBefore: unit.contextBefore,
         contextAfter: unit.contextAfter,
         sourceCfi,
         sourceBookPath,
         origin: "quote"
       });
-      if (ex && !seenIds.has(ex.id)) {
-        seenIds.add(ex.id);
-        exercises.push(ex);
+      for (const ex of extracted) {
+        if (!seenIds.has(ex.id)) {
+          seenIds.add(ex.id);
+          exercises.push(ex);
+        }
       }
     }
   }

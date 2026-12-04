@@ -295,9 +295,14 @@ function fnv1a(input: string): number {
   return hash >>> 0;
 }
 
-function makeExerciseId(topicId: string, sentence: string, answer: string): string {
+function makeExerciseId(
+  topicId: string,
+  sentence: string,
+  answer: string,
+  prefix = "book"
+): string {
   const hash = fnv1a(`${topicId}|${sentence}|${answer}`).toString(16).padStart(8, "0");
-  return `book-${hash}`;
+  return `${prefix}-${hash}`;
 }
 
 function seededShuffle(items: string[], seed: number): string[] {
@@ -1135,6 +1140,236 @@ function extractCore(sentence: string, sourceBook?: string): GrammarExercise | n
   return extractLatePatterns(sentence, sourceBook);
 }
 
+const SUBORDINATORS = new Set([
+  "that", "which", "who", "whom", "whose", "because", "although", "though", "while", "whereas",
+  "when", "if", "unless", "until", "before", "after", "since", "as", "but", "and", "or", "so",
+  "despite", "whether", "where"
+]);
+
+const CHUNK_PREPOSITIONS = new Set([
+  "in", "on", "at", "by", "with", "from", "to", "into", "through", "during", "over", "under",
+  "between", "among", "across", "behind", "beyond", "about", "against", "without", "for",
+  "toward", "towards", "along", "around", "near"
+]);
+
+const CHUNK_AUX = new Set([
+  "was", "were", "had", "would", "could", "should", "might", "must", "have", "has", "did",
+  "will", "can", "is", "are"
+]);
+
+const MIN_CHUNK_WORDS = 10;
+const MAX_CHUNK_WORDS = 18;
+
+interface ChunkFeature {
+  topicId: string;
+  hint: string;
+  explanation: string;
+}
+
+function detectChunkFeature(sentence: string): ChunkFeature | null {
+  if (
+    /^(?:Never|Seldom|Rarely|Hardly|Scarcely|Little|Not only|Only then|Only after|No sooner|Nowhere|Not until|Under no circumstances)\s+(?:\w+\s+){0,3}?(?:have|has|had|did|do|does|was|were|is|are|can|could|will|would|should)\s+(?:I|you|he|she|we|they|it|\w+)\b/.test(
+      sentence
+    ) ||
+    /^(?:Had|Were|Should)\s+(?:I|you|he|she|we|they|it|the|this|that|\w+)\b[^,]*,/.test(sentence)
+  ) {
+    return {
+      topicId: "syntax-inversion-cleft",
+      hint: "Инверсия: вспомогательный глагол перед подлежащим",
+      explanation: "Порядок слов с инверсией: после отрицательного наречия или в условном без if вспомогательный глагол стоит перед подлежащим."
+    };
+  }
+
+  if (
+    /^What\b[^,]{3,}\b(?:is|was|were|are)\b/.test(sentence) ||
+    /^It\s+(?:is|was)\s+[^,]{2,45}?\s+(?:that|who|which|when)\b/.test(sentence)
+  ) {
+    return {
+      topicId: "cleft-what-it-wh",
+      hint: "Расщеплённое предложение: акцент на главном",
+      explanation: "What-cleft и it-cleft выносят важную часть мысли в акцентную позицию."
+    };
+  }
+
+  const firstWord = /^([A-Za-z]+)\b/.exec(sentence)?.[1].toLowerCase() ?? "";
+  if (
+    /^[A-Za-z]{4,}ing\b[^,]{3,70},\s+\S/.test(sentence) &&
+    !NOT_VERB_ING.has(firstWord)
+  ) {
+    return {
+      topicId: "clauses-participle",
+      hint: "Причастный оборот в начале",
+      explanation: "Причастный оборот (V-ing) в начале предложения относится к подлежащему главной части."
+    };
+  }
+
+  if (/\bif\b/i.test(sentence) && /,\s+\S|\bthen\b/i.test(sentence)) {
+    const isThird = /\bhad\s+(?:not\s+)?[a-z]{3,}\b/i.test(sentence) && /\bwould have\b/i.test(sentence);
+    const isSecond = /\bif\b[^,]*\b(?:were|\w+ed)\b/i.test(sentence) && /\bwould\b/i.test(sentence);
+    return {
+      topicId: isThird ? "cond-third-mixed" : isSecond ? "cond-second" : "cond-zero-first",
+      hint: "Условное предложение: if-часть и результат",
+      explanation: "В условном предложении if-часть и главная часть согласуются по времени."
+    };
+  }
+
+  if (/\b(?:despite|in spite of|although|even though|though|whereas)\b/i.test(sentence)) {
+    return {
+      topicId: "linking-concession",
+      hint: "Уступка: несмотря на ...",
+      explanation: "Конструкции уступки (despite / although) противопоставляют два факта."
+    };
+  }
+
+  return null;
+}
+
+function stripWord(token: string): string {
+  return token.toLowerCase().replace(/^[^a-z']+|[^a-z']+$/g, "");
+}
+
+function buildChunkBreaks(tokens: string[]): number[] | null {
+  const n = tokens.length;
+  const strong = new Set<number>();
+  const weak = new Set<number>();
+
+  for (let i = 1; i < n; i++) {
+    const prev = tokens[i - 1];
+    const word = stripWord(tokens[i]);
+    if (/[,;:—–]$/.test(prev)) {
+      strong.add(i);
+    } else if (SUBORDINATORS.has(word)) {
+      strong.add(i);
+    } else if (CHUNK_PREPOSITIONS.has(word)) {
+      weak.add(i);
+    } else if (
+      /^[a-z]{4,}ing$/.test(word) &&
+      !NOT_VERB_ING.has(word) &&
+      !CHUNK_PREPOSITIONS.has(stripWord(prev))
+    ) {
+      weak.add(i);
+    } else if (CHUNK_AUX.has(word) && i >= 2) {
+      weak.add(i);
+    }
+  }
+
+  let breaks = [...strong].sort((a, b) => a - b);
+
+  const chunkSizes = (bs: number[]): number[] => {
+    const edges = [0, ...bs, n];
+    return edges.slice(1).map((end, idx) => end - edges[idx]);
+  };
+
+  // Drop breaks that leave a one-word chunk on either side (merge into the neighbour)
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const sizes = chunkSizes(breaks);
+    for (let i = 0; i < sizes.length; i++) {
+      if (sizes[i] < 2 && breaks.length > 0) {
+        const removeIdx = i === sizes.length - 1 ? breaks.length - 1 : i;
+        breaks = breaks.filter((_, idx) => idx !== removeIdx);
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  const addBreak = (candidates: number[]): boolean => {
+    const edges = [0, ...breaks, n];
+    let best: { pos: number; score: number } | null = null;
+    for (const pos of candidates) {
+      if (breaks.includes(pos)) continue;
+      const startIdx = edges.findIndex((edge, idx) => edge < pos && pos < edges[idx + 1]);
+      if (startIdx < 0) continue;
+      const left = pos - edges[startIdx];
+      const right = edges[startIdx + 1] - pos;
+      if (left < 2 || right < 2) continue;
+      const score = Math.min(left, right) + (left + right) / 10;
+      if (!best || score > best.score) best = { pos, score };
+    }
+    if (!best) return false;
+    breaks = [...breaks, best.pos].sort((a, b) => a - b);
+    return true;
+  };
+
+  while (breaks.length + 1 < 4) {
+    if (addBreak([...weak])) continue;
+    // Last resort: split the longest chunk near its middle
+    const edges = [0, ...breaks, n];
+    let longest = 0;
+    for (let i = 0; i < edges.length - 1; i++) {
+      if (edges[i + 1] - edges[i] > edges[longest + 1] - edges[longest]) longest = i;
+    }
+    const size = edges[longest + 1] - edges[longest];
+    if (size < 4) return null;
+    breaks = [...breaks, edges[longest] + Math.floor(size / 2)].sort((a, b) => a - b);
+  }
+
+  while (breaks.length + 1 > 6) {
+    // Merge the two smallest neighbours: remove the break with the smallest combined chunk size
+    const edges = [0, ...breaks, n];
+    let bestIdx = 0;
+    let bestSize = Infinity;
+    for (let i = 0; i < breaks.length; i++) {
+      const combined = edges[i + 2] - edges[i];
+      if (combined < bestSize) {
+        bestSize = combined;
+        bestIdx = i;
+      }
+    }
+    breaks = breaks.filter((_, idx) => idx !== bestIdx);
+  }
+
+  const sizes = chunkSizes(breaks);
+  if (breaks.length + 1 < 4 || breaks.length + 1 > 6) return null;
+  if (sizes.some((s) => s < 1 || s > 7)) return null;
+  return breaks;
+}
+
+export function extractChunksExercise(
+  sentence: string,
+  sourceBook?: string,
+  meta?: ExtractMeta
+): GrammarExercise | null {
+  if (isNoisySentence(sentence)) return null;
+
+  const tokens = sentence.split(/\s+/).filter(Boolean);
+  if (tokens.length < MIN_CHUNK_WORDS || tokens.length > MAX_CHUNK_WORDS) return null;
+
+  const feature = detectChunkFeature(sentence);
+  if (!feature) return null;
+
+  const breaks = buildChunkBreaks(tokens);
+  if (!breaks) return null;
+
+  const edges = [0, ...breaks, tokens.length];
+  const chunks = edges.slice(1).map((end, idx) => tokens.slice(edges[idx], end).join(" "));
+
+  const exercise: GrammarExercise = {
+    id: makeExerciseId(feature.topicId, sentence, sentence, "bookch"),
+    topicId: feature.topicId,
+    type: "chunks",
+    prompt: "Собери фразу",
+    hint: feature.hint,
+    chunks,
+    answer: chunks.join(" "),
+    explanation: feature.explanation,
+    sourceBook
+  };
+  applyMeta(exercise, meta);
+  return exercise;
+}
+
+function applyMeta(exercise: GrammarExercise, meta?: ExtractMeta): void {
+  if (!meta) return;
+  if (meta.contextBefore) exercise.contextBefore = meta.contextBefore;
+  if (meta.contextAfter) exercise.contextAfter = meta.contextAfter;
+  if (meta.sourceCfi) exercise.sourceCfi = meta.sourceCfi;
+  if (meta.sourceBookPath) exercise.sourceBookPath = meta.sourceBookPath;
+  if (meta.origin) exercise.origin = meta.origin;
+}
+
 export function extractExerciseFromSentence(
   sentence: string,
   sourceBook?: string,
@@ -1145,12 +1380,20 @@ export function extractExerciseFromSentence(
   const exercise = extractCore(sentence, sourceBook);
   if (!exercise) return null;
 
-  if (meta) {
-    if (meta.contextBefore) exercise.contextBefore = meta.contextBefore;
-    if (meta.contextAfter) exercise.contextAfter = meta.contextAfter;
-    if (meta.sourceCfi) exercise.sourceCfi = meta.sourceCfi;
-    if (meta.sourceBookPath) exercise.sourceBookPath = meta.sourceBookPath;
-    if (meta.origin) exercise.origin = meta.origin;
-  }
+  applyMeta(exercise, meta);
   return exercise;
+}
+
+/** Chunk-assembly exercise (for long expressive sentences) followed by the gap-fill exercise, if any. */
+export function extractExercisesFromSentence(
+  sentence: string,
+  sourceBook?: string,
+  meta?: ExtractMeta
+): GrammarExercise[] {
+  const result: GrammarExercise[] = [];
+  const chunks = extractChunksExercise(sentence, sourceBook, meta);
+  if (chunks) result.push(chunks);
+  const cloze = extractExerciseFromSentence(sentence, sourceBook, meta);
+  if (cloze) result.push(cloze);
+  return result;
 }

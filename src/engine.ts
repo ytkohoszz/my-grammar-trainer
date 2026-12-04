@@ -13,8 +13,10 @@ import {
 const EXERCISE_DIFFICULTY_ORDER: Record<ExerciseType, number> = {
   cloze: 0,
   error: 1,
+  nuance: 1.5,
   transform: 2,
   input: 3,
+  chunks: 3.5,
   proofread: 4
 };
 
@@ -69,6 +71,62 @@ export function computeEffectiveMastery(
   return Math.max(floor, Math.min(100, Math.round(stats.mastery - decay)));
 }
 
+export const INTERVAL_LADDER: readonly number[] = [0, 1, 3, 7, 14, 30, 60];
+
+function startOfLocalDay(ts: number): number {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function addLocalDays(ts: number, days: number): number {
+  const d = new Date(startOfLocalDay(ts));
+  d.setDate(d.getDate() + days);
+  return d.getTime();
+}
+
+function nextLadderInterval(current: number | undefined): number {
+  const cur = current ?? 0;
+  const next = INTERVAL_LADDER.find((step) => step > cur);
+  return next ?? INTERVAL_LADDER[INTERVAL_LADDER.length - 1];
+}
+
+function isDueAt(nextDueAt: number | undefined, now: number): boolean {
+  return nextDueAt === undefined || nextDueAt <= now;
+}
+
+interface SrsFields {
+  intervalDays?: number;
+  nextDueAt?: number;
+  lapseCount?: number;
+}
+
+// Correct answers climb the ladder only when the card was actually due; a miss resets to 1 day
+function nextSrsState(prev: SrsFields | undefined, isCorrect: boolean, now: number): SrsFields {
+  if (!isCorrect) {
+    return {
+      intervalDays: 1,
+      nextDueAt: addLocalDays(now, 1),
+      lapseCount: (prev?.lapseCount ?? 0) + 1
+    };
+  }
+
+  if (prev && !isDueAt(prev.nextDueAt, now)) {
+    return {
+      intervalDays: prev.intervalDays,
+      nextDueAt: prev.nextDueAt,
+      lapseCount: prev.lapseCount ?? 0
+    };
+  }
+
+  const interval = nextLadderInterval(prev?.intervalDays);
+  return {
+    intervalDays: interval,
+    nextDueAt: addLocalDays(now, interval),
+    lapseCount: prev?.lapseCount ?? 0
+  };
+}
+
 export function recordExerciseAnswer(
   progress: GrammarProgress,
   exercise: GrammarExercise,
@@ -93,7 +151,8 @@ export function recordExerciseAnswer(
     correct: (prevTopic?.correct ?? 0) + (isCorrect ? 1 : 0),
     streak: isCorrect ? (prevTopic?.streak ?? 0) + 1 : 0,
     mastery: nextMastery,
-    lastPracticedAt: now
+    lastPracticedAt: now,
+    ...nextSrsState(prevTopic, isCorrect, now)
   };
 
   const prevEx = progress.exercises[exercise.id];
@@ -102,7 +161,8 @@ export function recordExerciseAnswer(
     correct: (prevEx?.correct ?? 0) + (isCorrect ? 1 : 0),
     lastResult: isCorrect,
     lastAttemptAt: now,
-    needsReview: !isCorrect
+    needsReview: !isCorrect,
+    ...nextSrsState(prevEx, isCorrect, now)
   };
 
   const dateKey = getLocalDateKey(now);
@@ -112,6 +172,144 @@ export function recordExerciseAnswer(
     answered: (prevDay?.answered ?? 0) + 1,
     correct: (prevDay?.correct ?? 0) + (isCorrect ? 1 : 0)
   };
+}
+
+function stableDayOffset(id: string, spreadDays: number): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (Math.imul(hash, 31) + id.charCodeAt(i)) >>> 0;
+  }
+  return hash % spreadDays;
+}
+
+function intervalForMastery(mastery: number): number {
+  if (mastery < 40) return 1;
+  if (mastery < 60) return 3;
+  if (mastery < 75) return 7;
+  if (mastery < 90) return 14;
+  return 30;
+}
+
+function intervalForCorrectCount(correct: number): number {
+  if (correct <= 1) return 1;
+  if (correct === 2) return 3;
+  if (correct === 3) return 7;
+  if (correct === 4) return 14;
+  return 30;
+}
+
+/**
+ * Soft migration: fills SRS fields for history recorded before the interval queue existed.
+ * Overdue items are spread over the next week so the first queue is not an avalanche.
+ */
+export function migrateProgressSrs(progress: GrammarProgress, now = Date.now()): boolean {
+  let changed = false;
+  const today = startOfLocalDay(now);
+
+  for (const [topicId, stats] of Object.entries(progress.topics)) {
+    if (stats.nextDueAt !== undefined || stats.attempts === 0) continue;
+    const interval = intervalForMastery(stats.mastery);
+    let due = addLocalDays(stats.lastPracticedAt, interval);
+    if (due <= now) due = addLocalDays(today, stableDayOffset(topicId, 7));
+    stats.intervalDays = interval;
+    stats.nextDueAt = due;
+    stats.lapseCount = stats.lapseCount ?? Math.max(0, stats.attempts - stats.correct);
+    changed = true;
+  }
+
+  for (const [exerciseId, stats] of Object.entries(progress.exercises)) {
+    if (stats.nextDueAt !== undefined) continue;
+    const interval = stats.lastResult ? intervalForCorrectCount(stats.correct) : 1;
+    let due = addLocalDays(stats.lastAttemptAt, interval);
+    if (due <= now) {
+      due = stats.needsReview ? today : addLocalDays(today, stableDayOffset(exerciseId, 7));
+    }
+    stats.intervalDays = interval;
+    stats.nextDueAt = due;
+    stats.lapseCount = stats.lapseCount ?? Math.max(0, stats.attempts - stats.correct);
+    changed = true;
+  }
+
+  return changed;
+}
+
+export function isExerciseDue(
+  progress: GrammarProgress,
+  exercise: GrammarExercise,
+  now = Date.now()
+): boolean {
+  const stats = progress.exercises[exercise.id];
+  return Boolean(stats && stats.nextDueAt !== undefined && stats.nextDueAt <= now);
+}
+
+export interface ReviewQueueStats {
+  due: number;
+  closedToday: number;
+}
+
+export function getReviewQueueStats(
+  pack: GrammarPack,
+  progress: GrammarProgress,
+  extraExercises: GrammarExercise[] = [],
+  now = Date.now()
+): ReviewQueueStats {
+  const dayStart = startOfLocalDay(now);
+  let due = 0;
+  let closedToday = 0;
+  const seen = new Set<string>();
+
+  for (const ex of withoutMuted([...pack.exercises, ...extraExercises], progress)) {
+    if (seen.has(ex.id)) continue;
+    seen.add(ex.id);
+    const stats = progress.exercises[ex.id];
+    if (!stats) continue;
+    if (stats.lastAttemptAt >= dayStart) closedToday++;
+    if (stats.nextDueAt !== undefined && stats.nextDueAt <= now) due++;
+  }
+
+  return { due, closedToday };
+}
+
+export interface WeakTrap {
+  topic: GrammarTopic;
+  lapses: number;
+  openMistakes: number;
+}
+
+/** Topics with the most real mistakes that are still not mastered (not merely unvisited topics). */
+export function getTopWeakTraps(
+  pack: GrammarPack,
+  progress: GrammarProgress,
+  limit = 3,
+  extraExercises: GrammarExercise[] = [],
+  now = Date.now()
+): WeakTrap[] {
+  const openByTopic = new Map<string, number>();
+  for (const ex of withoutMuted([...pack.exercises, ...extraExercises], progress)) {
+    if (progress.exercises[ex.id]?.needsReview) {
+      openByTopic.set(ex.topicId, (openByTopic.get(ex.topicId) ?? 0) + 1);
+    }
+  }
+
+  const traps: WeakTrap[] = [];
+  for (const topic of pack.topics) {
+    const stats = progress.topics[topic.id];
+    if (!stats || stats.attempts === 0) continue;
+
+    const lapses = stats.lapseCount ?? Math.max(0, stats.attempts - stats.correct);
+    const openMistakes = openByTopic.get(topic.id) ?? 0;
+    if (lapses < 2 && openMistakes === 0) continue;
+    if (openMistakes === 0 && computeEffectiveMastery(stats, now) >= 85) continue;
+
+    traps.push({ topic, lapses, openMistakes });
+  }
+
+  return traps
+    .sort((a, b) => {
+      if (a.lapses !== b.lapses) return b.lapses - a.lapses;
+      return b.openMistakes - a.openMistakes;
+    })
+    .slice(0, limit);
 }
 
 function shuffleArray<T>(items: T[]): T[] {
@@ -266,6 +464,11 @@ export function buildSessionQueue(
       const bMistake = progress.exercises[b.id]?.needsReview ? 1 : 0;
       if (aMistake !== bMistake) return bMistake - aMistake;
 
+      // Cards scheduled for the future wait; unseen and due cards go first
+      const aWaiting = (progress.exercises[a.id]?.nextDueAt ?? 0) > now ? 1 : 0;
+      const bWaiting = (progress.exercises[b.id]?.nextDueAt ?? 0) > now ? 1 : 0;
+      if (aWaiting !== bWaiting) return aWaiting - bWaiting;
+
       const aTime = progress.exercises[a.id]?.lastAttemptAt ?? 0;
       const bTime = progress.exercises[b.id]?.lastAttemptAt ?? 0;
       return aTime - bTime;
@@ -276,8 +479,41 @@ export function buildSessionQueue(
     return spreadTopics(sorted.slice(0, targetLen));
   }
 
+  if (mode === "traps") {
+    const trapTopics = new Set(
+      getTopWeakTraps(pack, progress, 3, bookExercises, now).map((trap) => trap.topic.id)
+    );
+    const pool = [...pack.exercises, ...bookExercises].filter((ex) => trapTopics.has(ex.topicId));
+    return spreadTopics(rankByPriority(pool).slice(0, targetLen));
+  }
+
   if (mode === "focus" && topicId) {
-    const topicPool = pack.exercises.filter((ex) => ex.topicId === topicId);
+    // Overdue reviews come first (half of the set at most), the rest is the focus topic
+    const dueSource =
+      bookMode === "books-only" ? bookExercises : [...pack.exercises, ...bookExercises];
+    const seenDue = new Set<string>();
+    const dueItems = dueSource
+      .filter((ex) => {
+        if (seenDue.has(ex.id) || !isExerciseDue(progress, ex, now)) return false;
+        seenDue.add(ex.id);
+        return true;
+      })
+      .sort((a, b) => {
+        const aFocus = a.topicId === topicId ? 0 : 1;
+        const bFocus = b.topicId === topicId ? 0 : 1;
+        if (aFocus !== bFocus) return aFocus - bFocus;
+        const aMistake = progress.exercises[a.id]?.needsReview ? 0 : 1;
+        const bMistake = progress.exercises[b.id]?.needsReview ? 0 : 1;
+        if (aMistake !== bMistake) return aMistake - bMistake;
+        return (progress.exercises[a.id]?.nextDueAt ?? 0) - (progress.exercises[b.id]?.nextDueAt ?? 0);
+      })
+      .slice(0, Math.min(Math.ceil(targetLen / 2), Math.max(0, targetLen - 1)));
+    const dueIds = new Set(dueItems.map((ex) => ex.id));
+    const topicLen = Math.max(0, targetLen - dueItems.length);
+
+    const topicPool = pack.exercises.filter(
+      (ex) => ex.topicId === topicId && !dueIds.has(ex.id)
+    );
     const proofreadPool = rankByPriority(
       topicPool.filter((ex) => ex.type === "proofread")
     );
@@ -285,39 +521,39 @@ export function buildSessionQueue(
       topicPool.filter((ex) => ex.type !== "proofread")
     );
     const matchingBook = rankByPriority(
-      bookExercises.filter((ex) => ex.topicId === topicId)
+      bookExercises.filter((ex) => ex.topicId === topicId && !dueIds.has(ex.id))
     );
 
     let combined: GrammarExercise[];
 
     if (bookMode === "books-only") {
       const otherBooks = rankByPriority(
-        bookExercises.filter((ex) => ex.topicId !== topicId)
+        bookExercises.filter((ex) => ex.topicId !== topicId && !dueIds.has(ex.id))
       );
-      combined = [...matchingBook, ...otherBooks].slice(0, targetLen);
+      combined = [...matchingBook, ...otherBooks].slice(0, topicLen);
     } else if (bookMode === "books-first") {
-      const pickedBook = matchingBook.slice(0, targetLen);
-      const gap = targetLen - pickedBook.length;
+      const pickedBook = matchingBook.slice(0, topicLen);
+      const gap = topicLen - pickedBook.length;
       const pickedProofread = gap >= 2 && targetLen >= 3 ? proofreadPool.slice(0, 1) : [];
       const pickedRegular = regularPool.slice(0, gap - pickedProofread.length);
       combined = [...pickedRegular, ...pickedBook, ...pickedProofread];
     } else {
-      const pickedProofread = targetLen >= 3 ? proofreadPool.slice(0, 1) : [];
+      const pickedProofread = topicLen >= 3 ? proofreadPool.slice(0, 1) : [];
       const maxBookMix = Math.min(
         2,
-        Math.max(0, targetLen - pickedProofread.length - 2)
+        Math.max(0, topicLen - pickedProofread.length - 2)
       );
       const pickedBook = matchingBook.slice(0, maxBookMix);
       const remainingSlots = Math.max(
         0,
-        targetLen - pickedProofread.length - pickedBook.length
+        topicLen - pickedProofread.length - pickedBook.length
       );
       const pickedRegular = regularPool.slice(0, remainingSlots);
       combined = [...pickedRegular, ...pickedBook, ...pickedProofread];
     }
 
     // Ramp from recognition (cloze/error) to production (transform/input/proofread)
-    return combined.sort(
+    return [...dueItems, ...combined].sort(
       (a, b) => EXERCISE_DIFFICULTY_ORDER[a.type] - EXERCISE_DIFFICULTY_ORDER[b.type]
     );
   }

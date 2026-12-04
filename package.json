@@ -1,10 +1,11 @@
 {
     "name": "my-grammar-trainer",
-    "version": "1.0.11",
+    "version": "1.0.12",
     "description": "Minimalist adaptive English grammar trainer for Obsidian.",
     "main": "main.js",
     "scripts": {
         "dev": "node esbuild.config.mjs",
+        "book-pack": "node scripts/generate-book-pack.mjs",
         "build": "node node_modules/typescript/bin/tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
     },
     "devDependencies": {
