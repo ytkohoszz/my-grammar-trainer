@@ -1,4 +1,25 @@
-import { GrammarExercise } from "./types";
+import {
+  VerbForms,
+  findByParticiple,
+  findByPastSimple,
+  isKnownVerbForm,
+  pickFormDistractors
+} from "./verbForms";
+import { ExerciseOrigin, GrammarExercise } from "./types";
+
+export interface ExtractMeta {
+  contextBefore?: string;
+  contextAfter?: string;
+  sourceCfi?: string;
+  sourceBookPath?: string;
+  origin?: ExerciseOrigin;
+}
+
+export interface SentenceUnit {
+  sentence: string;
+  contextBefore?: string;
+  contextAfter?: string;
+}
 
 interface PrepPattern {
   regex: RegExp;
@@ -317,7 +338,58 @@ export function isLikelyEnglish(text: string): boolean {
   return latin / letters.length >= 0.9;
 }
 
-export function splitIntoSentences(text: string): string[] {
+const MAX_CONTEXT_LEN = 180;
+const MIN_CONTEXT_LEN = 12;
+
+const AUX_WORDS = new Set([
+  "is", "am", "are", "was", "were", "be", "been", "being",
+  "has", "have", "had", "having", "do", "does", "did",
+  "will", "would", "can", "could", "shall", "should", "may", "might", "must"
+]);
+
+const NOT_VERB_ING = new Set([
+  "morning", "evening", "thing", "things", "something", "nothing", "anything",
+  "everything", "during", "ceiling", "king", "spring", "string", "ring"
+]);
+
+const FOOTNOTE_RE =
+  /\[\d{1,3}\]|\[[a-z]\]|[\u00B9\u00B2\u00B3\u2070-\u2079]|\b(?:ibid|op\.\s?cit|isbn|copyright|all rights reserved)\b|\b(?:pp?\.|fig\.|cf\.)\s*\d|[a-z][.!?,;]["”']?\d{1,3}(?:\s|$)|^\d{1,2}\s|https?:|www\./i;
+
+const LIST_START_RE = /^\s*(?:\d+[.)]|[•\-*]|\([a-z0-9]{1,3}\))\s/i;
+
+const CAPS_RUN_RE = /(?:\b[A-Z][\w'’-]*\s+){3}[A-Z]/;
+
+function hasVerbSignal(sentence: string): boolean {
+  const words = sentence.toLowerCase().match(/[a-z']+/g) ?? [];
+  return words.some(
+    (w) =>
+      AUX_WORDS.has(w) ||
+      isKnownVerbForm(w) ||
+      /n't$/.test(w) ||
+      /^[a-z]{3,}ed$/.test(w) ||
+      (/^[a-z]{3,}ing$/.test(w) && !NOT_VERB_ING.has(w))
+  );
+}
+
+function looksLikeList(sentence: string): boolean {
+  const segments = sentence.split(/[,;]/);
+  if (segments.length < 4) return false;
+  const totalWords = segments.reduce(
+    (sum, seg) => sum + (seg.trim().split(/\s+/).filter(Boolean).length || 0),
+    0
+  );
+  return totalWords / segments.length <= 3.5;
+}
+
+export function isNoisySentence(sentence: string): boolean {
+  if (!hasVerbSignal(sentence)) return true;
+  if (FOOTNOTE_RE.test(sentence)) return true;
+  if (LIST_START_RE.test(sentence)) return true;
+  if (CAPS_RUN_RE.test(sentence)) return true;
+  return looksLikeList(sentence);
+}
+
+function splitRawSentences(text: string): string[] {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (!normalized) return [];
 
@@ -328,8 +400,38 @@ export function splitIntoSentences(text: string): string[] {
 
   return protectedText
     .split(/(?<=[.!?])\s+(?=[A-Z"“«])/)
-    .map((part) => cleanSentence(part.replace(/\u0000/g, ".")))
-    .filter((s) => s.length >= 35 && s.length <= 210 && isLikelyEnglish(s));
+    .map((part) => cleanSentence(part.replace(/\u0000/g, ".")));
+}
+
+function pickContext(candidate: string | undefined): string | undefined {
+  if (!candidate) return undefined;
+  if (candidate.length < MIN_CONTEXT_LEN || candidate.length > MAX_CONTEXT_LEN) {
+    return undefined;
+  }
+  if (/[а-яёА-ЯЁ]/.test(candidate) || isNoisySentence(candidate)) return undefined;
+  return candidate;
+}
+
+export function splitIntoSentencesWithContext(text: string): SentenceUnit[] {
+  const raw = splitRawSentences(text);
+  const units: SentenceUnit[] = [];
+
+  raw.forEach((sentence, idx) => {
+    if (sentence.length < 35 || sentence.length > 210 || !isLikelyEnglish(sentence)) {
+      return;
+    }
+    units.push({
+      sentence,
+      contextBefore: pickContext(raw[idx - 1]),
+      contextAfter: pickContext(raw[idx + 1])
+    });
+  });
+
+  return units;
+}
+
+export function splitIntoSentences(text: string): string[] {
+  return splitIntoSentencesWithContext(text).map((unit) => unit.sentence);
 }
 
 function findSingleTokenIndex(
@@ -408,10 +510,329 @@ function getGroupOffset(match: RegExpExecArray, groupText: string): number {
   return match.index + (innerOffset >= 0 ? innerOffset : 0);
 }
 
-export function extractExerciseFromSentence(
+// Offset of a capture group that closes the match (earlier text consumed, later text in lookahead)
+function endGroupOffset(match: RegExpExecArray, groupText: string): number {
+  return match.index + match[0].length - groupText.length;
+}
+
+function buildChoiceCloze(
+  sentence: string,
+  start: number,
+  matchedText: string,
+  topicId: string,
+  wrongOptions: string[],
+  explanation: string,
+  sourceBook?: string
+): GrammarExercise {
+  const id = makeExerciseId(topicId, sentence, matchedText);
+  const options = [matchedText, ...wrongOptions.map((o) => matchCase(matchedText, o))];
+  return {
+    id,
+    topicId,
+    type: "cloze",
+    prompt: sentence.slice(0, start) + "___" + sentence.slice(start + matchedText.length),
+    options: seededShuffle(options, fnv1a(id)),
+    answer: matchedText,
+    explanation,
+    sourceBook
+  };
+}
+
+function findMatch(
+  regex: RegExp,
+  sentence: string,
+  accept: (m: RegExpExecArray) => boolean
+): RegExpExecArray | null {
+  const global = new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : regex.flags + "g");
+  let m: RegExpExecArray | null;
+  while ((m = global.exec(sentence)) !== null) {
+    if (accept(m)) return m;
+    if (m[0].length === 0) global.lastIndex++;
+  }
+  return null;
+}
+
+function isParticipleWord(word: string, allowRegular: boolean): boolean {
+  if (findByParticiple(word)) return true;
+  return allowRegular && /^[a-z]{3,}ed$/i.test(word);
+}
+
+const SINCE_POINT_RE =
+  /\bsince\s+(?:\d{4}\b|then\b|last\b|yesterday\b|childhood\b|(?:the|that|this)\s+(?:day|time|moment|year|week|month|morning)\b|(?:january|february|march|april|may|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)/i;
+
+const PP_MARKER_RE =
+  /\b(?:since\s+(?:\d{4}|then|last|yesterday|childhood|the|that|this)|for\s+(?:over\s+|almost\s+|nearly\s+|about\s+)?(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|several|many|few|some|a few|a couple of)\s+(?:\w+\s+)?(?:years?|months?|weeks?|days?|hours?|minutes?|decades?|centuries)|already|yet|never|ever|so far|recently|lately|just)\b/i;
+
+const PAST_MARKER_RE =
+  /\b(?:\w+\s+ago|yesterday|last\s+(?:week|month|year|night|summer|winter|spring|autumn|century|time|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in\s+(?:1[0-9]{3}|20[0-9]{2}))\b/i;
+
+const NOT_PAST_ONLY = new Set(["left", "rose", "lay", "laid", "hung", "tore", "set", "put", "cut", "let"]);
+
+const PS_PRECEDING_BLOCKERS = new Set([
+  "have", "has", "had", "was", "were", "been", "be", "is", "are", "am", "being",
+  "get", "got", "gets", "getting", "to", "did", "didn't", "do", "does", "don't",
+  "will", "would", "could", "should", "might", "must", "can", "may", "not", "never"
+]);
+
+const A_BEFORE_VOWEL = new Set([
+  "university", "universities", "universe", "universal", "unique", "uniform", "union", "unit",
+  "united", "useful", "useless", "used", "use", "user", "usual", "usually", "european", "euro",
+  "one", "ubiquitous", "utensil", "utility", "utopia", "unicorn", "unanimous", "eulogy", "usage",
+  "usable", "unified", "unilateral", "uranium", "once"
+]);
+
+const AN_BEFORE_CONSONANT = new Set([
+  "hour", "hourly", "honest", "honesty", "honor", "honour", "honorable", "honourable", "heir",
+  "heiress", "herb"
+]);
+
+const SUPERLATIVE_RE =
+  /\b(the)\s+(?:most\s+[a-z]+(?:ful|ous|ive|ant|ent|able|ible|ical|ic|ing|ed)|best|worst|greatest|biggest|smallest|largest|longest|shortest|highest|lowest|oldest|youngest|newest|latest|easiest|hardest|strongest|weakest|fastest|slowest|richest|poorest|happiest|saddest|finest|deepest|darkest|nearest|farthest|furthest|loneliest)\b/;
+
+function extractVerbFormExercise(
+  sentence: string,
+  start: number,
+  answerWord: string,
+  verb: VerbForms,
+  topicId: string,
+  explanation: string,
+  sourceBook: string | undefined
+): GrammarExercise | null {
+  const distractors = pickFormDistractors(verb, answerWord);
+  if (!distractors) return null;
+  return buildClozeOrError(
+    sentence,
+    start,
+    answerWord,
+    topicId,
+    distractors,
+    explanation,
+    sourceBook,
+    true
+  );
+}
+
+// Conditionals and Past Perfect: specific enough to run before the generic detectors
+function extractConditionalOrPastPerfect(
   sentence: string,
   sourceBook?: string
 ): GrammarExercise | null {
+  const thirdCond = findMatch(
+    /\bif\b[^.;!?]{0,80}?\b(had)(?=\s+(?:not\s+|never\s+|only\s+|just\s+)?([a-z]{3,})\b)/i,
+    sentence,
+    (m) => isParticipleWord(m[2], true)
+  );
+  if (thirdCond) {
+    return buildClozeOrError(
+      sentence,
+      endGroupOffset(thirdCond, thirdCond[1]),
+      thirdCond[1],
+      "cond-third-mixed",
+      ["would have", "have", "has"],
+      "Нереальное прошлое: в придаточной части с if — had + V3, в главной — would have + V3.",
+      sourceBook,
+      false
+    );
+  }
+
+  const wouldHave = findMatch(
+    /\bwould\s+(have)(?=\s+(?:not\s+|never\s+|also\s+)?([a-z]{3,})\b)/i,
+    sentence,
+    (m) => isParticipleWord(m[2], true) && !PAST_MODAL_NON_V3.has(m[2].toLowerCase())
+  );
+  if (wouldHave) {
+    return buildClozeOrError(
+      sentence,
+      endGroupOffset(wouldHave, wouldHave[1]),
+      wouldHave[1],
+      "cond-third-mixed",
+      ["had", "has", "having"],
+      "Нереальный результат в прошлом: would + have + V3.",
+      sourceBook,
+      true
+    );
+  }
+
+  const ifWere = /(?<!\bas\s)\bif\s+(?:I|he|she|it)\s+(were)\b/i.exec(sentence);
+  if (ifWere) {
+    return buildClozeOrError(
+      sentence,
+      endGroupOffset(ifWere, ifWere[1]),
+      ifWere[1],
+      "cond-second",
+      ["would be", "are", "been"],
+      "В нереальном настоящем после if для всех лиц используется were (If I were you…).",
+      sourceBook,
+      false
+    );
+  }
+
+  const pastPerfect = findMatch(
+    /\b(had)(?=\s+(?:already\s+|never\s+|just\s+|not\s+)?([a-z]{3,})\b)/i,
+    sentence,
+    (m) =>
+      isParticipleWord(m[2], true) &&
+      !/^(?:to|better)$/i.test(m[2]) &&
+      /\b(?:before|after|by the time|already)\b/i.test(sentence)
+  );
+  if (pastPerfect) {
+    return buildClozeOrError(
+      sentence,
+      endGroupOffset(pastPerfect, pastPerfect[1]),
+      pastPerfect[1],
+      "tenses-past-perfect",
+      ["has", "have", "having"],
+      "Past Perfect (had + V3) выражает действие, завершённое раньше другого момента в прошлом.",
+      sourceBook,
+      true
+    );
+  }
+
+  return null;
+}
+
+// Present Perfect vs Past Simple, passive voice, articles: broad patterns that run last
+function extractLatePatterns(sentence: string, sourceBook?: string): GrammarExercise | null {
+  const hasAuxHave = /\b(?:have|has|had)\b/i.test(sentence);
+
+  // Present Perfect with since + point in time: choose the whole verb group
+  if (SINCE_POINT_RE.test(sentence)) {
+    const since = findMatch(
+      /\b(ha(?:ve|s))\s+([a-z]{3,})\b/i,
+      sentence,
+      (m) => Boolean(findByParticiple(m[2]))
+    );
+    const verb = since ? findByParticiple(since[2]) : undefined;
+    if (since && verb) {
+      const aux = since[1];
+      const wrongPast = verb.v2 !== verb.v3 ? `${aux} ${verb.v2}` : `${aux} ${verb.v1}`;
+      const candidates = [verb.v2, verb.v1, wrongPast].filter(
+        (opt, idx, arr) => opt.toLowerCase() !== since[0].toLowerCase() && arr.indexOf(opt) === idx
+      );
+      if (candidates.length === 3) {
+        return buildChoiceCloze(
+          sentence,
+          since.index,
+          since[0],
+          "tenses-pp-vs-past",
+          candidates,
+          "Since + момент времени требует Present Perfect (have/has + V3), а не Past Simple.",
+          sourceBook
+        );
+      }
+    }
+  }
+
+  // Present Perfect already in the text: choose the correct V3 form
+  if (PP_MARKER_RE.test(sentence) && !PAST_MARKER_RE.test(sentence)) {
+    const pp = findMatch(
+      /\bha(?:ve|s)\s+(?:(?:already|never|just|ever|also|still|only|always|really|not)\s+)?([a-z]{3,})\b/i,
+      sentence,
+      (m) => Boolean(findByParticiple(m[1]))
+    );
+    const verb = pp ? findByParticiple(pp[1]) : undefined;
+    if (pp && verb) {
+      const ex = extractVerbFormExercise(
+        sentence,
+        endGroupOffset(pp, pp[1]),
+        pp[1],
+        verb,
+        "tenses-pp-vs-past",
+        "После have/has нужна третья форма глагола (V3): Present Perfect.",
+        sourceBook
+      );
+      if (ex) return ex;
+    }
+  }
+
+  // Past Simple with a finished-time marker: choose Past Simple over Present Perfect
+  if (PAST_MARKER_RE.test(sentence) && !hasAuxHave) {
+    const ps = findMatch(/\b([a-z]{3,})\b/gi, sentence, (m) => {
+      const lower = m[1].toLowerCase();
+      if (NOT_PAST_ONLY.has(lower) || !findByPastSimple(lower)) return false;
+      const before = sentence.slice(0, m.index).trim().split(/\s+/).pop()?.toLowerCase() ?? "";
+      return !PS_PRECEDING_BLOCKERS.has(before);
+    });
+    const verb = ps ? findByPastSimple(ps[1]) : undefined;
+    if (ps && verb) {
+      return buildChoiceCloze(
+        sentence,
+        ps.index,
+        ps[1],
+        "tenses-pp-vs-past",
+        [`have ${verb.v3}`, `has ${verb.v3}`, `had ${verb.v3}`],
+        "Законченное время (ago, yesterday, last …, in 1999) требует Past Simple, а не Present Perfect.",
+        sourceBook
+      );
+    }
+  }
+
+  // Passive voice: be + V3
+  const passive = findMatch(
+    /\b(?:(?:has|have|had)\s+been|(?:is|are|was|were)\s+being|was|were)\s+([a-z]{3,})\b/i,
+    sentence,
+    (m) => {
+      const verb = findByParticiple(m[1]);
+      return Boolean(verb) && !/^(?:been|being)$/i.test(m[1]);
+    }
+  );
+  const passiveVerb = passive ? findByParticiple(passive[1]) : undefined;
+  if (passive && passiveVerb) {
+    const ex = extractVerbFormExercise(
+      sentence,
+      endGroupOffset(passive, passive[1]),
+      passive[1],
+      passiveVerb,
+      "passive-tenses",
+      "Пассив строится как be + V3: после формы be нужна третья форма глагола.",
+      sourceBook
+    );
+    if (ex) return ex;
+  }
+
+  // Articles: tricky sound-based a/an and the + superlative
+  const article = findMatch(/\b(an|a)\s+([a-z]+)\b/i, sentence, (m) => {
+    const article = m[1].toLowerCase();
+    const word = m[2].toLowerCase();
+    return (
+      (article === "a" && A_BEFORE_VOWEL.has(word)) ||
+      (article === "an" && AN_BEFORE_CONSONANT.has(word))
+    );
+  });
+  if (article) {
+    const isAn = article[1].toLowerCase() === "an";
+    const word = article[2].toLowerCase();
+    return buildChoiceCloze(
+      sentence,
+      article.index,
+      article[1],
+      "articles-definite-indefinite",
+      [isAn ? "a" : "an"],
+      isAn
+        ? `Важен звук, а не буква: «${word}» начинается с гласного звука, поэтому an.`
+        : `Важен звук, а не буква: «${word}» начинается с согласного звука (/j/ или /w/), поэтому a.`,
+      sourceBook
+    );
+  }
+
+  const superlative = SUPERLATIVE_RE.exec(sentence);
+  if (superlative && /\b(?:in|of|ever|among|on earth)\b/i.test(sentence.slice(superlative.index))) {
+    return buildChoiceCloze(
+      sentence,
+      superlative.index,
+      superlative[1],
+      "articles-definite-indefinite",
+      ["a", "an", "—"],
+      "Превосходная степень обычно идёт с определённым артиклем the.",
+      sourceBook
+    );
+  }
+
+  return null;
+}
+
+
+function extractCore(sentence: string, sourceBook?: string): GrammarExercise | null {
   // 1. Concession: Despite / In spite of vs Although / Even though
   const despiteMatch = /\b(In spite of|Despite)\b/i.exec(sentence);
   if (despiteMatch) {
@@ -461,7 +882,11 @@ export function extractExerciseFromSentence(
     );
   }
 
-  // 3. Gerund after prepositions & worth
+  // 3. Conditionals (third / were) and Past Perfect
+  const condOrPerfect = extractConditionalOrPastPerfect(sentence, sourceBook);
+  if (condOrPerfect) return condOrPerfect;
+
+  // 3a. Gerund after prepositions & worth
   const gerundMatch = /\b(without|instead of|before|after|worth)\s+([a-z]{4,}ing)\b/i.exec(
     sentence
   );
@@ -706,5 +1131,26 @@ export function extractExerciseFromSentence(
     );
   }
 
-  return null;
+  // 14. Present Perfect vs Past Simple, passive voice, articles
+  return extractLatePatterns(sentence, sourceBook);
+}
+
+export function extractExerciseFromSentence(
+  sentence: string,
+  sourceBook?: string,
+  meta?: ExtractMeta
+): GrammarExercise | null {
+  if (isNoisySentence(sentence)) return null;
+
+  const exercise = extractCore(sentence, sourceBook);
+  if (!exercise) return null;
+
+  if (meta) {
+    if (meta.contextBefore) exercise.contextBefore = meta.contextBefore;
+    if (meta.contextAfter) exercise.contextAfter = meta.contextAfter;
+    if (meta.sourceCfi) exercise.sourceCfi = meta.sourceCfi;
+    if (meta.sourceBookPath) exercise.sourceBookPath = meta.sourceBookPath;
+    if (meta.origin) exercise.origin = meta.origin;
+  }
+  return exercise;
 }

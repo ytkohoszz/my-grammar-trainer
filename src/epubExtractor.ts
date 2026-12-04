@@ -1,10 +1,12 @@
 import { strFromU8, unzipSync } from "fflate";
 import { App, TFile, normalizePath } from "obsidian";
-import { extractExerciseFromSentence, splitIntoSentences } from "./patternExtractor";
+import { extractExerciseFromSentence, splitIntoSentencesWithContext } from "./patternExtractor";
 import { GrammarExercise } from "./types";
 
 const CACHE_PATH = "_system/grammar-books-cache.json";
 const CACHE_VERSION = 1;
+// Bump when extraction output changes so stale books are re-parsed without dropping the old cache
+const EXTRACTOR_VERSION = 2;
 const MAX_EPUB_BYTES = 40 * 1024 * 1024;
 const MAX_EXERCISES_PER_BOOK = 40;
 const MAX_PER_TOPIC_PER_BOOK = 4;
@@ -16,6 +18,7 @@ interface CachedBookEntry {
   progressPct: number;
   status: string;
   title: string;
+  extractor?: number;
   exercises: GrammarExercise[];
 }
 
@@ -363,12 +366,17 @@ async function extractExercisesFromEpub(
       if (result.length >= MAX_EXERCISES_PER_BOOK || chapterPicked >= perChapterCap) {
         break;
       }
-      const sentences = splitIntoSentences(block);
-      for (const sentence of sentences) {
+      const units = splitIntoSentencesWithContext(block);
+      for (const unit of units) {
         if (result.length >= MAX_EXERCISES_PER_BOOK || chapterPicked >= perChapterCap) {
           break;
         }
-        const ex = extractExerciseFromSentence(sentence, candidate.title);
+        const ex = extractExerciseFromSentence(unit.sentence, candidate.title, {
+          contextBefore: unit.contextBefore,
+          contextAfter: unit.contextAfter,
+          sourceBookPath: candidate.epubFile.path,
+          origin: "epub"
+        });
         if (!ex || seenIds.has(ex.id)) continue;
 
         const usedForTopic = topicCounts.get(ex.topicId) ?? 0;
@@ -445,7 +453,11 @@ function flattenCacheExercises(cache: BooksCacheFile): GrammarExercise[] {
     for (const ex of entry.exercises) {
       if (ex && typeof ex.id === "string" && !seen.has(ex.id)) {
         seen.add(ex.id);
-        out.push(ex);
+        out.push({
+          ...ex,
+          origin: ex.origin ?? "epub",
+          sourceBookPath: ex.sourceBookPath ?? entry.epubPath
+        });
       }
     }
   }
@@ -486,7 +498,8 @@ export async function syncEpubExercises(
       prev.mtime === candidate.epubFile.stat.mtime &&
       prev.status === candidate.status &&
       Math.abs(prev.progressPct - candidate.progressPct) < 2 &&
-      prev.title === candidate.title;
+      prev.title === candidate.title &&
+      prev.extractor === EXTRACTOR_VERSION;
 
     if (isFresh) continue;
 
@@ -498,6 +511,7 @@ export async function syncEpubExercises(
         progressPct: candidate.progressPct,
         status: candidate.status,
         title: candidate.title,
+        extractor: EXTRACTOR_VERSION,
         exercises
       };
       parsedBooks++;

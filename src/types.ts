@@ -2,6 +2,10 @@ export type CefrLevel = "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
 
 export type ExerciseType = "cloze" | "error" | "transform" | "input" | "proofread";
 
+export type ExerciseOrigin = "pack" | "quote" | "epub" | "ai-book";
+
+export type BookPriorityMode = "books-first" | "books-only" | "balanced";
+
 export interface ProofreadFix {
   wordIndex: number;
   options: string[];
@@ -31,6 +35,11 @@ export interface GrammarExercise {
   acceptedAnswers?: string[];
   explanation: string;
   sourceBook?: string;
+  contextBefore?: string;
+  contextAfter?: string;
+  sourceCfi?: string;
+  sourceBookPath?: string;
+  origin?: ExerciseOrigin;
 }
 
 export interface GrammarPack {
@@ -124,12 +133,14 @@ export interface GrammarProgress {
   topics: Record<string, TopicStats>;
   exercises: Record<string, ExerciseStats>;
   daily: Record<string, DailyActivity>;
+  mutedExerciseIds?: string[];
 }
 
 export const DEFAULT_PROGRESS: GrammarProgress = {
   topics: {},
   exercises: {},
-  daily: {}
+  daily: {},
+  mutedExerciseIds: []
 };
 
 export interface GrammarTrainerSettings {
@@ -140,6 +151,7 @@ export interface GrammarTrainerSettings {
   autoAdvanceOnCorrect: boolean;
   dailyGoal: number;
   sessionLength: number;
+  bookPriorityMode?: BookPriorityMode;
 }
 
 export const DEFAULT_SETTINGS: GrammarTrainerSettings = {
@@ -150,7 +162,8 @@ export const DEFAULT_SETTINGS: GrammarTrainerSettings = {
   booksFolderPath: "Знания/Книги",
   autoAdvanceOnCorrect: false,
   dailyGoal: 6,
-  sessionLength: 12
+  sessionLength: 12,
+  bookPriorityMode: "books-first"
 };
 
 export interface PluginData {
@@ -169,6 +182,7 @@ export const DEFAULT_PLUGIN_DATA: PluginData = {
   progress: {
     topics: {},
     exercises: {},
-    daily: {}
+    daily: {},
+    mutedExerciseIds: []
   }
 };

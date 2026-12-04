@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf, setIcon } from "obsidian";
+import { ItemView, Notice, WorkspaceLeaf, setIcon } from "obsidian";
 import {
   buildSessionQueue,
   getLocalDateKey,
@@ -33,6 +33,7 @@ export class GrammarTrainerView extends ItemView {
   private sessionCorrect = 0;
   private currentAnswered = false;
   private disposeCard: (() => void) | null = null;
+  private sessionToken = 0;
 
   constructor(leaf: WorkspaceLeaf, plugin: GrammarTrainerPlugin) {
     super(leaf);
@@ -102,8 +103,10 @@ export class GrammarTrainerView extends ItemView {
 
     const { pack } = getActivePack(this.plugin.data);
     const bookExercises = this.plugin.getCachedBookExercises();
+    const bookMode = this.plugin.data.settings.bookPriorityMode ?? "books-first";
     const todayKey = getLocalDateKey();
     const goal = Math.max(1, this.plugin.data.settings.dailyGoal || 6);
+    this.sessionToken++;
 
     if (mode === "focus") {
       const saved = this.plugin.data.dailyFocus;
@@ -124,7 +127,10 @@ export class GrammarTrainerView extends ItemView {
           pack,
           this.plugin.data.progress,
           forceBonus ? null : saved,
-          forceBonus ? saved?.topicId : undefined
+          forceBonus ? saved?.topicId : undefined,
+          Date.now(),
+          bookExercises,
+          bookMode
         );
         targetTopicId = picked?.topicId;
         if (picked && !forceBonus) {
@@ -141,7 +147,8 @@ export class GrammarTrainerView extends ItemView {
         goal,
         targetTopicId,
         Date.now(),
-        bookExercises
+        bookExercises,
+        bookMode
       );
     } else if (mode === "books") {
       this.selectedTopicId = undefined;
@@ -456,13 +463,47 @@ export class GrammarTrainerView extends ItemView {
           this.currentIndex++;
           this.renderCurrentStep();
         },
-        onOpenRule: (topicId) => this.toggleRules(true, topicId)
+        onOpenRule: (topicId) => this.toggleRules(true, topicId),
+        onMute: (target) => this.muteExercise(target),
+        onOpenSource: (target) => void this.plugin.openExerciseSource(target)
       },
       {
         rule,
         autoAdvance: this.plugin.data.settings.autoAdvanceOnCorrect
       }
     );
+  }
+
+  private muteExercise(exercise: GrammarExercise): void {
+    const token = this.sessionToken;
+    const wasAnswered = this.currentAnswered;
+    void this.plugin.setExerciseMuted(exercise, true);
+
+    if (wasAnswered) {
+      this.currentIndex++;
+    } else {
+      const idx = this.queue.findIndex((item) => item.id === exercise.id);
+      if (idx >= 0) this.queue.splice(idx, 1);
+    }
+    this.renderCurrentStep();
+
+    const notice = new Notice("", 6000);
+    notice.noticeEl.empty();
+    notice.noticeEl.createSpan({ text: "Фраза скрыта" });
+    const undoBtn = notice.noticeEl.createEl("button", {
+      cls: "mgt-notice-undo",
+      text: "Отменить"
+    });
+    undoBtn.type = "button";
+    undoBtn.addEventListener("click", () => {
+      notice.hide();
+      void this.plugin.setExerciseMuted(exercise, false);
+      if (wasAnswered || token !== this.sessionToken || !this.rootEl) return;
+
+      const insertAt = this.currentAnswered ? this.currentIndex + 1 : this.currentIndex;
+      this.queue.splice(Math.min(insertAt, this.queue.length), 0, exercise);
+      if (!this.currentAnswered) this.renderCurrentStep();
+    });
   }
 
   private renderDailyDone(): void {

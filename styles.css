@@ -390,6 +390,105 @@ button.mgt-inline-more {
   white-space: nowrap;
 }
 
+button.mgt-source-book.is-link {
+  appearance: none;
+  height: auto;
+  padding: 2px 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 140ms ease;
+}
+
+@media (hover: hover) {
+  button.mgt-source-book.is-link:hover {
+    color: var(--text-muted);
+  }
+}
+
+/* --- Card Head: topic pill + quiet mute button --- */
+.mgt-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.mgt-card-head .mgt-meta-line {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+button.mgt-mute-btn {
+  appearance: none;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+button.mgt-mute-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
+}
+
+@media (hover: hover) {
+  button.mgt-mute-btn:hover {
+    color: var(--text-muted);
+    background: color-mix(in oklch, var(--background-modifier-hover) 50%, transparent);
+  }
+}
+
+/* --- Book context around the target sentence --- */
+.mgt-context {
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.mgt-context.is-before {
+  margin-bottom: 8px;
+}
+
+.mgt-context.is-after {
+  margin-top: -12px;
+  margin-bottom: 20px;
+}
+
+.mgt-notice-undo {
+  margin-left: 10px;
+  min-height: 28px;
+  padding: 2px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: 0 0 0 0.5px currentColor;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 /* --- Exercise Prompt & Controls --- */
 .mgt-prompt {
   font-size: 20px;
@@ -1356,9 +1455,41 @@ body.is-tablet button.mgt-meta-btn {
   min-height: 36px;
 }
 
+body.is-mobile button.mgt-mute-btn,
+body.is-tablet button.mgt-mute-btn {
+  width: 44px;
+  height: 44px;
+  margin: -6px -8px -6px 0;
+}
+
+body.is-mobile button.mgt-source-book.is-link,
+body.is-tablet button.mgt-source-book.is-link {
+  min-height: 44px;
+  margin-top: -20px;
+  margin-bottom: 0;
+}
+
+body.is-mobile .mgt-notice-undo,
+body.is-tablet .mgt-notice-undo {
+  min-height: 44px;
+  padding: 6px 16px;
+}
+
 @media (pointer: coarse) {
   .mgt-key-hint {
     display: none;
+  }
+
+  button.mgt-mute-btn {
+    width: 44px;
+    height: 44px;
+    margin: -6px -8px -6px 0;
+  }
+
+  button.mgt-source-book.is-link {
+    min-height: 44px;
+    margin-top: -20px;
+    margin-bottom: 0;
   }
 
   button.mgt-island-btn {
@@ -1411,6 +1542,11 @@ body.is-tablet button.mgt-meta-btn {
   .mgt-prompt {
     font-size: 17.5px;
     margin-bottom: 18px;
+  }
+
+  .mgt-context.is-after {
+    margin-top: -10px;
+    margin-bottom: 16px;
   }
 
   button.mgt-word-btn {

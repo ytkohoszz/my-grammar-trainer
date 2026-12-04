@@ -1,4 +1,5 @@
 import {
+  BookPriorityMode,
   DailyFocusState,
   ExerciseType,
   GrammarExercise,
@@ -137,12 +138,42 @@ function spreadTopics(queue: GrammarExercise[]): GrammarExercise[] {
   return result;
 }
 
+export function isExerciseMuted(progress: GrammarProgress, exerciseId: string): boolean {
+  return progress.mutedExerciseIds?.includes(exerciseId) ?? false;
+}
+
+export function setExerciseMuted(
+  progress: GrammarProgress,
+  exerciseId: string,
+  muted: boolean
+): void {
+  const current = progress.mutedExerciseIds ?? [];
+  const hasId = current.includes(exerciseId);
+  if (muted && !hasId) {
+    progress.mutedExerciseIds = [...current, exerciseId];
+  } else if (!muted && hasId) {
+    progress.mutedExerciseIds = current.filter((id) => id !== exerciseId);
+  }
+}
+
+function withoutMuted(
+  items: GrammarExercise[],
+  progress: GrammarProgress
+): GrammarExercise[] {
+  const muted = progress.mutedExerciseIds;
+  if (!muted || muted.length === 0) return items;
+  const mutedSet = new Set(muted);
+  return items.filter((ex) => !mutedSet.has(ex.id));
+}
+
 export function pickDailyFocusTopic(
   pack: GrammarPack,
   progress: GrammarProgress,
   savedFocus: DailyFocusState | null | undefined,
   excludeTopicId?: string,
-  now = Date.now()
+  now = Date.now(),
+  bookExercises: GrammarExercise[] = [],
+  bookMode: BookPriorityMode = "balanced"
 ): DailyFocusState | null {
   const todayKey = getLocalDateKey(now);
 
@@ -156,9 +187,16 @@ export function pickDailyFocusTopic(
     return savedFocus;
   }
 
-  const topicsWithEx = pack.topics.filter((t) =>
-    pack.exercises.some((e) => e.topicId === t.id)
+  const packExercises = withoutMuted(pack.exercises, progress);
+  let topicsWithEx = pack.topics.filter((t) =>
+    packExercises.some((e) => e.topicId === t.id)
   );
+
+  if (bookMode === "books-only") {
+    const bookTopics = new Set(withoutMuted(bookExercises, progress).map((e) => e.topicId));
+    const withBooks = topicsWithEx.filter((t) => bookTopics.has(t.id));
+    if (withBooks.length > 0) topicsWithEx = withBooks;
+  }
   if (topicsWithEx.length === 0) return null;
 
   const candidates =
@@ -167,7 +205,7 @@ export function pickDailyFocusTopic(
       : topicsWithEx;
 
   const mistakesByTopic = new Map<string, number>();
-  for (const ex of pack.exercises) {
+  for (const ex of packExercises) {
     if (progress.exercises[ex.id]?.needsReview) {
       mistakesByTopic.set(ex.topicId, (mistakesByTopic.get(ex.topicId) ?? 0) + 1);
     }
@@ -209,15 +247,18 @@ export function pickDailyFocusTopic(
 }
 
 export function buildSessionQueue(
-  pack: GrammarPack,
+  packInput: GrammarPack,
   progress: GrammarProgress,
   mode: SessionMode,
   length: number,
   topicId?: string,
   now = Date.now(),
-  bookExercises: GrammarExercise[] = []
+  bookInput: GrammarExercise[] = [],
+  bookMode: BookPriorityMode = "balanced"
 ): GrammarExercise[] {
   const targetLen = Math.max(1, length);
+  const pack: GrammarPack = { ...packInput, exercises: withoutMuted(packInput.exercises, progress) };
+  const bookExercises = withoutMuted(bookInput, progress);
 
   const rankByPriority = (items: GrammarExercise[]): GrammarExercise[] =>
     shuffleArray(items).sort((a, b) => {
@@ -243,25 +284,38 @@ export function buildSessionQueue(
     const regularPool = rankByPriority(
       topicPool.filter((ex) => ex.type !== "proofread")
     );
-
-    const pickedProofread = targetLen >= 3 ? proofreadPool.slice(0, 1) : [];
-
     const matchingBook = rankByPriority(
       bookExercises.filter((ex) => ex.topicId === topicId)
     );
-    const maxBookMix = Math.min(
-      2,
-      Math.max(0, targetLen - pickedProofread.length - 2)
-    );
-    const pickedBook = matchingBook.slice(0, maxBookMix);
 
-    const remainingSlots = Math.max(
-      0,
-      targetLen - pickedProofread.length - pickedBook.length
-    );
-    const pickedRegular = regularPool.slice(0, remainingSlots);
+    let combined: GrammarExercise[];
 
-    const combined = [...pickedRegular, ...pickedBook, ...pickedProofread];
+    if (bookMode === "books-only") {
+      const otherBooks = rankByPriority(
+        bookExercises.filter((ex) => ex.topicId !== topicId)
+      );
+      combined = [...matchingBook, ...otherBooks].slice(0, targetLen);
+    } else if (bookMode === "books-first") {
+      const pickedBook = matchingBook.slice(0, targetLen);
+      const gap = targetLen - pickedBook.length;
+      const pickedProofread = gap >= 2 && targetLen >= 3 ? proofreadPool.slice(0, 1) : [];
+      const pickedRegular = regularPool.slice(0, gap - pickedProofread.length);
+      combined = [...pickedRegular, ...pickedBook, ...pickedProofread];
+    } else {
+      const pickedProofread = targetLen >= 3 ? proofreadPool.slice(0, 1) : [];
+      const maxBookMix = Math.min(
+        2,
+        Math.max(0, targetLen - pickedProofread.length - 2)
+      );
+      const pickedBook = matchingBook.slice(0, maxBookMix);
+      const remainingSlots = Math.max(
+        0,
+        targetLen - pickedProofread.length - pickedBook.length
+      );
+      const pickedRegular = regularPool.slice(0, remainingSlots);
+      combined = [...pickedRegular, ...pickedBook, ...pickedProofread];
+    }
+
     // Ramp from recognition (cloze/error) to production (transform/input/proofread)
     return combined.sort(
       (a, b) => EXERCISE_DIFFICULTY_ORDER[a.type] - EXERCISE_DIFFICULTY_ORDER[b.type]
@@ -352,12 +406,12 @@ export function getMistakeCount(
   extraExercises: GrammarExercise[] = []
 ): number {
   let count = 0;
-  for (const ex of pack.exercises) {
+  for (const ex of withoutMuted(pack.exercises, progress)) {
     if (progress.exercises[ex.id]?.needsReview) {
       count++;
     }
   }
-  for (const ex of extraExercises) {
+  for (const ex of withoutMuted(extraExercises, progress)) {
     if (progress.exercises[ex.id]?.needsReview) {
       count++;
     }

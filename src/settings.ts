@@ -1,6 +1,7 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type GrammarTrainerPlugin from "./main";
 import { getActivePack } from "./packLoader";
+import { BookPriorityMode } from "./types";
 import { clearQuotesCache } from "./vaultQuotes";
 
 export class GrammarTrainerSettingTab extends PluginSettingTab {
@@ -145,6 +146,21 @@ export class GrammarTrainerSettingTab extends PluginSettingTab {
           })
         );
     }
+
+    new Setting(containerEl)
+      .setName("Приоритет книг")
+      .setDesc("Источник упражнений в «Фокусе дня».")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOption("books-first", "Сначала книги")
+          .addOption("books-only", "Только книги")
+          .addOption("balanced", "Поровну с базовым пакетом")
+          .setValue(this.plugin.data.settings.bookPriorityMode ?? "books-first")
+          .onChange(async (value) => {
+            this.plugin.data.settings.bookPriorityMode = value as BookPriorityMode;
+            await this.plugin.savePluginData();
+          })
+      );
 
     new Setting(containerEl)
       .setName("Цель дня (Фокус)")

@@ -6,6 +6,8 @@ export interface ExerciseCardCallbacks {
   onAnswered: (isCorrect: boolean) => void;
   onNext: () => void;
   onOpenRule?: (topicId: string) => void;
+  onMute?: (exercise: GrammarExercise) => void;
+  onOpenSource?: (exercise: GrammarExercise) => void;
 }
 
 export interface ExerciseCardOptions {
@@ -41,8 +43,13 @@ export function renderExerciseCard(
     }
   };
 
+  const isBookCard =
+    Boolean(exercise.sourceBook) ||
+    (exercise.origin !== undefined && exercise.origin !== "pack");
+
+  const head = card.createDiv({ cls: "mgt-card-head" });
   const hasQuickRule = Boolean(rule && (rule.formula || rule.pitfall));
-  const meta = card.createEl("button", {
+  const meta = head.createEl("button", {
     cls: "mgt-meta-line mgt-meta-btn",
     attr: { title: hasQuickRule ? "Шпаргалка (H)" : "Правило" }
   });
@@ -52,6 +59,19 @@ export function renderExerciseCard(
     meta.createSpan({ cls: "mgt-topic-label", text: topic.title });
   } else {
     meta.createSpan({ cls: "mgt-topic-label", text: exercise.topicId });
+  }
+
+  if (isBookCard && callbacks.onMute) {
+    const muteBtn = head.createEl("button", {
+      cls: "mgt-mute-btn",
+      attr: { "aria-label": "Скрыть фразу", title: "Скрыть фразу" }
+    });
+    muteBtn.type = "button";
+    setIcon(muteBtn, "eye-off");
+    muteBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      callbacks.onMute?.(exercise);
+    });
   }
 
   let inlineRuleEl: HTMLElement | null = null;
@@ -87,10 +107,24 @@ export function renderExerciseCard(
   });
 
   if (exercise.sourceBook) {
-    const sourceRow = card.createDiv({ cls: "mgt-source-book" });
+    const canOpenSource = Boolean(exercise.sourceBookPath && callbacks.onOpenSource);
+    const sourceRow = canOpenSource
+      ? card.createEl("button", {
+          cls: "mgt-source-book is-link",
+          attr: { "aria-label": "Открыть в книге", title: "Открыть в книге" }
+        })
+      : card.createDiv({ cls: "mgt-source-book" });
+    if (sourceRow instanceof HTMLButtonElement) {
+      sourceRow.type = "button";
+      sourceRow.addEventListener("click", () => callbacks.onOpenSource?.(exercise));
+    }
     const bookIcon = sourceRow.createSpan({ cls: "mgt-source-icon" });
     setIcon(bookIcon, "book-open");
     sourceRow.createSpan({ cls: "mgt-source-title", text: exercise.sourceBook });
+  }
+
+  if (exercise.contextBefore) {
+    card.createDiv({ cls: "mgt-context is-before", text: exercise.contextBefore });
   }
 
   let answered = false;
@@ -130,6 +164,16 @@ export function renderExerciseCard(
     renderTransform(card, feedbackSlot, exercise, () => answered, finalize);
   } else {
     renderInput(card, feedbackSlot, exercise, () => answered, finalize);
+  }
+
+  if (exercise.contextAfter) {
+    const ctxAfter = createDiv({ cls: "mgt-context is-after", text: exercise.contextAfter });
+    const promptEl = card.querySelector(".mgt-prompt");
+    if (promptEl) {
+      promptEl.after(ctxAfter);
+    } else {
+      card.insertBefore(ctxAfter, feedbackSlot);
+    }
   }
 
   return cancelAutoAdvance;

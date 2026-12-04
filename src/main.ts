@@ -1,10 +1,12 @@
-import { Plugin, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
+import { Notice, Plugin, TFile, WorkspaceLeaf, normalizePath } from "obsidian";
+import { openBookSource } from "./bookLinks";
 import {
   getLocalDateKey,
   getMistakeCount,
   getOverallMastery,
   getWeakestTopics,
-  recordExerciseAnswer
+  recordExerciseAnswer,
+  setExerciseMuted
 } from "./engine";
 import {
   deriveRulesUrl,
@@ -255,6 +257,21 @@ export default class GrammarTrainerPlugin extends Plugin {
     }
   }
 
+  async setExerciseMuted(exercise: GrammarExercise, muted: boolean): Promise<void> {
+    setExerciseMuted(this.data.progress, exercise.id, muted);
+    await this.savePluginData();
+    this.syncDashboardSnapshot();
+  }
+
+  async openExerciseSource(exercise: GrammarExercise): Promise<void> {
+    try {
+      await openBookSource(this.app, exercise, this.data.settings.booksFolderPath);
+    } catch (err) {
+      console.error("[my-grammar-trainer] Failed to open book source:", err);
+      new Notice("Не удалось открыть книгу");
+    }
+  }
+
   async recordExerciseResult(
     exercise: GrammarExercise,
     isCorrect: boolean
@@ -393,9 +410,17 @@ export default class GrammarTrainerPlugin extends Plugin {
       progress: {
         topics: raw?.progress?.topics ?? {},
         exercises: raw?.progress?.exercises ?? {},
-        daily: raw?.progress?.daily ?? {}
+        daily: raw?.progress?.daily ?? {},
+        mutedExerciseIds: Array.isArray(raw?.progress?.mutedExerciseIds)
+          ? raw.progress.mutedExerciseIds.filter((id): id is string => typeof id === "string")
+          : []
       }
     };
+
+    const mode = this.data.settings.bookPriorityMode;
+    if (mode !== "books-first" && mode !== "books-only" && mode !== "balanced") {
+      this.data.settings.bookPriorityMode = "books-first";
+    }
   }
 
   async savePluginData(): Promise<void> {

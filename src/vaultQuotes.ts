@@ -1,5 +1,5 @@
 import { App, TFile, normalizePath } from "obsidian";
-import { extractExerciseFromSentence, splitIntoSentences } from "./patternExtractor";
+import { extractExerciseFromSentence, splitIntoSentencesWithContext } from "./patternExtractor";
 import { GrammarExercise } from "./types";
 
 interface QuotesCache {
@@ -56,6 +56,23 @@ function cleanBookTitle(raw: string | null): string | undefined {
   return cleaned.length > 0 ? cleaned : undefined;
 }
 
+function decodeInline(value: string): string {
+  return value.replace(/⟩/g, ")").replace(/⟨/g, "(").trim();
+}
+
+function extractLinkPath(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const wikiMatch = /^\[\[([^\]|#]+)/.exec(decodeInline(raw));
+  const path = wikiMatch ? wikiMatch[1].trim() : "";
+  return path.length > 0 ? path : undefined;
+}
+
+function extractCfi(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const cfi = decodeInline(raw);
+  return cfi.startsWith("epubcfi(") && cfi.endsWith(")") ? cfi : undefined;
+}
+
 export async function loadQuoteExercises(
   app: App,
   quotesFilePath: string
@@ -89,13 +106,21 @@ export async function loadQuoteExercises(
     const quoteRaw = extractBalancedField(line, "цитата");
     if (!quoteRaw) continue;
 
+    const bookLink = extractBalancedField(line, "книга_ссылка");
     const bookTitle =
-      cleanBookTitle(extractBalancedField(line, "книга")) ??
-      cleanBookTitle(extractBalancedField(line, "книга_ссылка"));
+      cleanBookTitle(extractBalancedField(line, "книга")) ?? cleanBookTitle(bookLink);
+    const sourceBookPath = extractLinkPath(bookLink);
+    const sourceCfi = extractCfi(extractBalancedField(line, "позиция"));
 
-    const sentences = splitIntoSentences(quoteRaw);
-    for (const sentence of sentences) {
-      const ex = extractExerciseFromSentence(sentence, bookTitle);
+    const units = splitIntoSentencesWithContext(quoteRaw);
+    for (const unit of units) {
+      const ex = extractExerciseFromSentence(unit.sentence, bookTitle, {
+        contextBefore: unit.contextBefore,
+        contextAfter: unit.contextAfter,
+        sourceCfi,
+        sourceBookPath,
+        origin: "quote"
+      });
       if (ex && !seenIds.has(ex.id)) {
         seenIds.add(ex.id);
         exercises.push(ex);
